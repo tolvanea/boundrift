@@ -1,0 +1,10 @@
+{
+  "compilerOptions": {
+    "target": "ES2022", "module": "ESNext", "moduleResolution": "bundler",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"], "types": ["@cloudflare/workers-types", "vite/client"],
+    "strict": true, "noUncheckedIndexedAccess": false, "allowImportingTsExtensions": true, "noEmit": true,
+    "verbatimModuleSyntax": true, "erasableSyntaxOnly": true, "skipLibCheck": true,
+    "jsx": "react-jsx", "jsxImportSource": "preact"
+  },
+  "include": ["src", "test", "scripts", "*.config.ts"]
+}

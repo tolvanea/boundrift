@@ -1,0 +1,7 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    { "name": "client", "runtimeExecutable": "npm", "runtimeArgs": ["exec", "--", "vite", "--port", "5199"], "port": 5199 },
+    { "name": "game", "runtimeExecutable": "npm", "runtimeArgs": ["run", "dev"], "port": 8787 }
+  ]
+}

@@ -1,0 +1,29 @@
+{
+  "name": "cairnlight",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "setup": "NODE_OPTIONS=--dns-result-order=ipv4first npm install --no-audit --no-fund",
+    "dev": "npm run build && wrangler dev --port 8787",
+    "dev:client": "vite",
+    "build": "vite build",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
+    "sim": "node --experimental-strip-types --no-warnings scripts/sim.ts",
+    "check": "npm run typecheck && npm test && npm run build",
+    "deploy": "npm run check && wrangler deploy"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261223.1",
+    "@preact/preset-vite": "^2.10.6",
+    "node": "^22.24.0",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6",
+    "vitest": "^5.1.2",
+    "wrangler": "^4.177.0"
+  },
+  "dependencies": {
+    "preact": "^11.3.0"
+  }
+}
