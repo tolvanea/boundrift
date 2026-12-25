@@ -1,158 +1,129 @@
-/** What cards, sites and wardens do. Keys match ids in cards.ts, sites.ts, wardens.ts; keep the text there in step. */
+/** What cards, cairns and wardens do. Keys match ids in cards.ts, sites.ts, wardens.ts; keep the text there in step. */
 import { CARD } from './cards.ts';
-import { RULES } from './rules.ts';
-import type { Game } from './core.ts';
-import type { CardInst, GameState, Seat, SiteIndex, UnitInst } from './types.ts';
+import { findUnit, other, powerOf, type Game, type Source } from './core.ts';
+import type { CardInst, GameState, Keywords, Place, Seat, SiteIndex, StackItem, TriggerName, UnitInst } from './types.ts';
 
-export type Picked = { unit?: UnitInst; site?: SiteIndex };
+/** Handed to an effect as it resolves. Picked things are undefined when they have become illegal. */
+export interface Ctx { item: StackItem; seat: Seat; self?: UnitInst; unit?: UnitInst; site?: SiteIndex; stop?: number }
+type Effect = (g: Game, c: Ctx) => void;
+type Triggers = Partial<Record<TriggerName, Effect>>;
 export interface CardFx {
-  /** Rite effect, or a unit's Arrive. For Arrive, `self` is the unit and `site` where it stands. */
-  play?(g: Game, seat: Seat, t: Picked, self: UnitInst | null, site: SiteIndex): void;
-  /** Extra restriction on a picked unit / site, on top of the target kind. */
-  allowUnit?(u: UnitInst): boolean;
-  allowSite?(s: GameState, seat: Seat, site: SiteIndex): boolean;
-  lastLight?(g: Game, u: UnitInst, site: SiteIndex): void;
-  dawn?(g: Game, u: UnitInst, site: SiteIndex): void;
-  dusk?(g: Game, u: UnitInst, site: SiteIndex): void;
-  hold?(g: Game, u: UnitInst, site: SiteIndex): void;
-  hurt?(g: Game, u: UnitInst, site: SiteIndex): void;
-  moved?(g: Game, u: UnitInst, from: SiteIndex, to: SiteIndex): void;
-  allyMovesHere?(g: Game, self: UnitInst, mover: UnitInst): void;
-  seeDeath?(g: Game, self: UnitInst, dead: UnitInst, site: SiteIndex): void;
+  rite?: Effect;
+  on?: Triggers;                                             // goes on the stack
+  hurt?(g: Game, self: UnitInst): void;                      // survived damage outside a clash
+  seeDeath?(g: Game, self: UnitInst, dead: UnitInst): void;
+  chorus?(g: Game, self: UnitInst): void;                    // as it arrives, if another card was played this turn
+  spend?(g: Game, seat: Seat): void;                         // tools: spend for an effect
+  allowUnit?(s: GameState, src: Source, u: UnitInst, place: Place): boolean;
+  allowItem?(i: StackItem): boolean;
 }
-const foe = (s: Seat): Seat => (s === 0 ? 1 : 0);
 const record = <T>(o: Record<string, T>): Record<string, T | undefined> => Object.assign(Object.create(null), o);
-
-export function lastUnitInDiscard(discard: CardInst[], maxCost = Infinity): CardInst | undefined {
-  for (let i = discard.length - 1; i >= 0; i--) {
-    const d = CARD[discard[i].def];
-    if (d?.type === 'unit' && d.cost <= maxCost) return discard[i];
-  }
-  return undefined;
+const isUnit = (c: CardInst): boolean => CARD[c.def]?.type === 'unit';
+/** Takes the most recent matching unit card out of a discard pile. */
+function fromDiscard(g: Game, seat: Seat, ok: (c: CardInst) => boolean): CardInst | undefined {
+  const p = g.s.players[seat], card = p.discard.filter((c) => isUnit(c) && ok(c)).pop();
+  if (card) p.discard = p.discard.filter((c) => c !== card);
+  return card;
 }
-function revive(g: Game, seat: Seat, site: SiteIndex, maxCost?: number): void {
-  const p = g.s.players[seat], card = lastUnitInDiscard(p.discard, maxCost);
-  if (!card || !g.hasRoom(site, seat)) return;
-  p.discard = p.discard.filter((c) => c !== card);
-  g.place(seat, card, site);
-}
-const row = (g: Game, seat: Seat, site: SiteIndex): UnitInst[] => g.row(site, seat).slice();
-const mineAt = (s: GameState, seat: Seat, site: SiteIndex): boolean => s.sites[site].units[seat].length > 0;
-const foesAt = (s: GameState, seat: Seat, site: SiteIndex): boolean => mineAt(s, foe(seat), site);
-const burnFront = (n: number) => (g: Game, u: UnitInst, site: SiteIndex): void => g.damage(g.front(site, foe(u.owner)), n);
+const toHand = (g: Game, seat: Seat, card: CardInst | undefined): void => {
+  if (!card) return;
+  g.s.players[seat].hand.push(card);
+  g.events.push({ t: 'bounce', uid: card.uid, def: card.def, seat });
+};
+const at = (g: Game, seat: Seat, place: Place | undefined): UnitInst[] => (place === undefined ? [] : g.row(place, seat).slice());
+const here = (_s: GameState, src: Source, _u: UnitInst, place: Place): boolean => place === src.place;
 
 export const FX = record<CardFx>({
+  // companions
+  'brindle-the-kiln-cat': { hurt: (g, u) => g.temp(u, 2) },
+  'old-burdock': { on: { arrive: (g, c) => g.notch(c.unit) } },
+  'pilchard-and-oar': { on: { take: (g, c) => g.draw(c.seat, 1) } },
+  'the-sexton-crow': { on: { lastLight: (g, c) => toHand(g, c.seat, fromDiscard(g, c.seat, (x) => x.uid !== c.item.source && CARD[x.def].cost <= 3)) } },
   // kiln
-  'kindling-wren': { lastLight: burnFront(1) },
-  'bellows-hand': { play: (g, _s, t) => g.temp(t.unit, 2) },
-  'crackle-hound': { hurt: burnFront(2) },
-  'twice-fired-urn': { dusk: (g, u) => g.temp(u, u.maxHealth - u.health) },
-  'anvil-sister': { dusk: (g, u, site) => g.temp(g.front(site, u.owner), 2) },
-  'slag-boar': { lastLight: burnFront(3) },
-  'chimney-giant': { play: (g, seat, _t, _u, site) => { for (const u of row(g, foe(seat), site)) g.damage(u, 2); } },
-  'stray-ember': { play: (g, _s, t) => g.damage(t.unit, 2) },
-  'last-coal': { play: (g, seat, t) => { if (t.unit) g.buff(t.unit, 2, g.behind(seat) ? 3 : 0); } },
-  'hammer-chorus': { allowSite: mineAt, play: (g, seat, t) => { for (const u of row(g, seat, t.site!)) { g.damage(u, 1); g.temp(u, 2); } } },
-  'smoke-them-out': { allowSite: (s, seat, site) => mineAt(s, seat, site) || foesAt(s, seat, site), play: (g, seat, t) => { for (const u of [...row(g, seat, t.site!), ...row(g, foe(seat), t.site!)]) g.damage(u, 2); } },
-  'open-the-kiln': { play: (g, _s, t) => g.damage(t.unit, 5) },
+  'kindling-wren': { on: { lastLight: (g, c) => g.damage(c.unit, 1) } },
+  'bellows-hand': { on: { arrive: (g, c) => g.temp(c.unit, 2) } },
+  'anvil-sister': { on: { attack: (g, c) => { for (const u of at(g, c.seat, c.item.place)) if (u !== c.self) g.temp(u, 1); } } },
+  'slag-boar': { on: { lastLight: (g, c) => g.damage(c.unit, 3) } },
+  'chimney-giant': { on: { arrive: (g, c) => { for (const u of at(g, other(c.seat), c.site)) g.damage(u, 2); } } },
+  'stray-ember': { rite: (g, c) => g.damage(c.unit, 2) },
+  'last-coal': { rite: (g, c) => g.temp(c.unit, g.behind(c.seat) ? 4 : 2) },
+  'hammer-chorus': { rite: (g, c) => { for (const u of at(g, c.seat, c.site)) g.temp(u, 2); } },
+  'smoke-them-out': { rite: (g, c) => { for (const seat of [c.seat, other(c.seat)]) for (const u of at(g, seat, c.site)) g.damage(u, 2); } },
+  'open-the-kiln': { rite: (g, c) => g.damage(c.unit, 5) },
   // moss
-  'hedge-sapling': { dawn: (g, u) => g.buff(u, 1) },
-  'nut-hoarder': { dawn: (g, u) => g.embers(u.owner, 1) },
-  'spore-gatherer': { play: (g, seat, _t, _u, site) => g.summonToken(seat, 'capling', site) },
-  'thorn-hedge': { dusk: burnFront(1) },
-  'bracken-ram': { play: (g, seat, _t, self, site) => { for (const u of row(g, seat, site)) if (u !== self) g.buff(u, 1, 1); } },
-  'late-bloomer': { play: (g, seat, _t, self) => { if (self && g.behind(seat)) g.buff(self, 2, 2); } },
-  'stag-of-seven-winters': {
-    play: (g, seat, _t, _u, site) => { for (const i of [0, 1, 2] as const) if (i !== site) for (const u of row(g, seat, i)) g.buff(u, 1, 1); },
-  },
-  'bark-poultice': { play: (g, _s, t) => { if (t.unit) { g.heal(t.unit, t.unit.maxHealth); g.buff(t.unit, 0, 2); } } },
-  'taproot': { allowUnit: (u) => u.health > u.power, play: (g, _s, t) => { if (t.unit) g.buff(t.unit, Math.max(0, t.unit.health - t.unit.power)); } },
-  'a-wet-spring': { allowSite: mineAt, play: (g, seat, t) => { for (const u of row(g, seat, t.site!)) g.buff(u, 1, 2); } },
+  'hedge-sapling': { on: { dawn: (g, c) => g.notch(c.self) } },
+  'nut-hoarder': { on: { arrive: (g, c) => g.kindle(c.seat, 1, true) } },
+  'spore-gatherer': { on: { arrive: (g, c) => { g.summon(c.seat, { uid: g.s.nextUid++, def: 'capling' }, 'camp'); } } },
+  'thorn-hedge': { on: { defend: (g, c) => { for (const u of at(g, other(c.seat), c.item.place)) g.damage(u, 1); } } },
+  'bracken-ram': { on: { arrive: (g, c) => { for (const u of at(g, c.seat, c.item.place)) if (u !== c.self) g.notch(u); } } },
+  'late-bloomer': { on: { arrive: (g, c) => { if (g.behind(c.seat)) g.lasting(c.self, 2); } } },
+  'stag-of-seven-winters': { on: { arrive: (g, c) => { for (const u of g.allies(c.seat)) if (u !== c.self) g.notch(u); } } },
+  'bark-poultice': { rite: (g, c) => { if (c.unit) { g.heal(c.unit); g.temp(c.unit, 2); } } },
+  'taproot': { rite: (g, c) => { g.kindle(c.seat, 1, true); g.draw(c.seat, 1); } },
+  'a-wet-spring': { rite: (g, c) => { for (const u of at(g, c.seat, c.site)) g.notch(u); } },
   // tide
-  'reed-raft': { moved: (g, u, from, to) => { const f = g.front(from, u.owner); if (f) g.move(f, to); } },
-  'one-legged-heron': { moved: (g, u) => g.draw(u.owner, 1) },
-  'shell-pedlar': { play: (g, seat) => g.draw(seat, g.behind(seat) ? 2 : 1) },
-  'squall-gull': { moved: (g, u, _from, to) => g.damage(g.front(to, foe(u.owner)), 1) },
-  'lock-keeper': { allyMovesHere: (g, self, mover) => { g.buff(self, 1); g.buff(mover, 1); } },
-  'undertow-eel': { allowUnit: (u) => CARD[u.def].cost <= 3, play: (g, _s, t) => { if (t.unit) g.bounce(t.unit); } },
-  'sleepwalking-whale': {
-    play: (g, seat, _t, _u, site) => { for (const u of row(g, foe(seat), site)) if (Math.max(0, u.power + u.tempPower) <= 3) g.bounce(u); },
-  },
-  'slip-the-mooring': { play: (g, seat, t) => { if (t.unit) g.bounce(t.unit); g.draw(seat, 1); } },
-  'fair-crossing': { play: (g, seat, t) => { if (t.unit) { g.buff(t.unit, 1); g.keyword(t.unit, 'swift'); } g.draw(seat, 1); } },
-  'rain-all-week': { allowSite: foesAt, play: (g, seat, t) => { for (const u of row(g, foe(seat), t.site!)) g.temp(u, -2); } },
-  'back-to-the-sea': { play: (g, _s, t) => { if (t.unit) g.bounce(t.unit); } },
+  'reed-raft': { on: { take: (g, c) => g.ready(g.row('camp', c.seat).find((u) => u.spent)) } },
+  'one-legged-heron': { on: { hold: (g, c) => g.draw(c.seat, 1) } },
+  'shell-pedlar': { on: { arrive: (g, c) => g.draw(c.seat, 1) } },
+  'lock-keeper': { allowUnit: here, on: { defend: (g, c) => g.temp(c.unit, -2) } },
+  'undertow-eel': { allowUnit: (s, _src, u, place) => powerOf(s, u, place) <= 3, on: { arrive: (g, c) => g.bounce(c.unit) } },
+  'sleepwalking-whale': { on: { arrive: (g, c) => g.recall(at(g, other(c.seat), c.site)) } },
+  'slip-the-mooring': { rite: (g, c) => { g.bounce(c.unit); g.draw(c.seat, 1); } },
+  'fair-crossing': { rite: (g, c) => { if (c.unit) { g.ready(c.unit); g.tempKeyword(c.unit, 'roam'); } } },
+  'turn-the-tide': { allowItem: (i) => CARD[i.def].cost <= 4, rite: (g, c) => { if (c.stop !== undefined) g.stopItem(c.stop); } },
+  'rain-all-week': { rite: (g, c) => { for (const u of at(g, other(c.seat), c.site)) g.temp(u, -1); } },
+  'back-to-the-sea': { rite: (g, c) => g.bounce(c.unit) },
   // hush
-  'tallow-moth': { lastLight: (g, u) => g.draw(u.owner, 1) },
-  'wick-trimmer': { seeDeath: (g, self, dead) => { if (dead.owner === self.owner) g.buff(self, 1, 1); } },
-  'marrow-leech': { dusk: (g, u, site) => { g.damage(g.front(site, foe(u.owner)), 1); g.buff(u, 0, 1); } },
-  'masked-mourner': { play: (g, _s, t) => { if (t.unit) g.buff(t.unit, -2); } },
-  'bier-crow': { play: (g, seat, _t, _u, site) => revive(g, seat, site, 3) },
-  'fen-bellringer': { seeDeath: (g, self, _dead, site) => { if (g.siteOf(self) === site) g.damage(g.front(site, foe(self.owner)), 1); } },
-  'fog-shepherd': { dusk: (g, u, site) => { for (const e of row(g, foe(u.owner), site)) g.temp(e, -1); } },
-  'the-uncounted': {
-    play: (g, seat, _t, self) => { if (self) g.buff(self, g.s.players[seat].discard.filter((c) => CARD[c.def]?.type === 'unit').length); },
-  },
-  'pinch-the-wick': { play: (g, seat, t) => { if (t.unit) g.destroy(t.unit); g.draw(seat, 2); } },
-  'crows-due': { play: (g, seat, t) => g.damage(t.unit, g.behind(seat) ? 4 : 2) },
-  'call-them-home': {
-    allowSite: (s, seat, site) => s.sites[site].units[seat].length < RULES.siteSlots && !!lastUnitInDiscard(s.players[seat].discard),
-    play: (g, seat, t) => revive(g, seat, t.site!),
-  },
-  'the-long-quiet': { play: (g, _s, t) => { if (t.unit) g.destroy(t.unit); } },
+  'tallow-moth': { on: { lastLight: (g, c) => g.draw(c.seat, 1) } },
+  'wick-trimmer': { seeDeath: (g, self, dead) => { if (dead.owner === self.owner) g.notch(self); } },
+  'marrow-leech': { on: { take: (g, c) => g.discardOldest(other(c.seat)) } },
+  'masked-mourner': { on: { arrive: (g, c) => g.temp(c.unit, -2) } },
+  'fen-bellringer': { chorus: (g, self) => g.notch(self) },
+  'bier-crow': { on: { arrive: (g, c) => toHand(g, c.seat, fromDiscard(g, c.seat, () => true)) } },
+  'fog-shepherd': { allowUnit: here, on: { attack: (g, c) => g.daze(c.unit) } },
+  'the-uncounted': { on: { arrive: (g, c) => g.lasting(c.self, Math.min(5, g.s.players[c.seat].discard.filter(isUnit).length)) } },
+  'pinch-the-wick': { rite: (g, c) => { if (c.unit) { g.kill(c.unit); g.draw(c.seat, 2); } } },
+  'crows-due': { rite: (g, c) => g.temp(c.unit, -3) },
+  'hold-your-breath': { rite: (g, c) => g.daze(c.unit) },
+  'call-them-home': { rite: (g, c) => { const card = fromDiscard(g, c.seat, () => true); if (card) g.summon(c.seat, card, 'camp'); } },
+  'the-long-quiet': { rite: (g, c) => g.kill(c.unit) },
   // wayfarer
-  'map-mender': { play: (g, seat) => g.draw(seat, 1) },
-  'night-surveyor': { play: (g, _s, t) => { if (t.unit) g.keyword(t.unit, 'ward'); } },
-  'cairn-mason': { hold: (g, u, site) => g.light(u.owner, 1, site) },
-  'good-thick-coat': { play: (g, _s, t) => { if (t.unit) { g.buff(t.unit, 1); g.keyword(t.unit, 'ward'); } } },
+  'map-mender': { on: { arrive: (g, c) => g.draw(c.seat, 1) } },
+  'storm-lantern': { spend: (g, seat) => { g.s.players[seat].embers++; } },
 });
 
-export interface SiteFx {
-  dawn?(g: Game, site: SiteIndex): void;
-  dusk?(g: Game, site: SiteIndex): void;
-  hold?(g: Game, seat: Seat, site: SiteIndex): void;
-  arrive?(g: Game, u: UnitInst, site: SiteIndex): void; // played from hand
-  moveIn?(g: Game, u: UnitInst, site: SiteIndex): void;
-  death?(g: Game, u: UnitInst, site: SiteIndex): void;
-  freeMoves?: boolean;
-  noRites?: boolean;
-}
-const everyone = (g: Game, site: SiteIndex): UnitInst[] => [...row(g, g.s.first, site), ...row(g, foe(g.s.first), site)];
+export interface SiteFx { on?: Triggers; gives?: Keywords; death?(g: Game, owner: Seat): void; ash?: boolean; freeBury?: boolean }
 export const SITE_FX = record<SiteFx>({
-  'peat-hollow': { dawn: (g, site) => { for (const u of everyone(g, site)) g.heal(u, 2); } },
-  'whistling-arch': { dusk: (g, site) => { g.temp(g.front(site, 0), 2); g.temp(g.front(site, 1), 2); } },
-  'drowned-causeway': { moveIn: (g, u) => g.buff(u, 1) },
-  'crooked-beacon': { hold: (g, seat, site) => g.light(seat, 1, site) },
-  'ash-pit': { dusk: (g, site) => { for (const u of everyone(g, site)) g.damage(u, 1); } },
-  'gossip-well': { hold: (g, seat) => g.draw(seat, 1) },
-  'shearers-fold': { arrive: (g, u) => g.buff(u, 0, 2) },
-  'tumbled-cairn': { death: (g, u) => g.embers(u.owner, 1) },
-  'moth-gate': { freeMoves: true },
-  'quiet-acre': { noRites: true },
+  'peat-hollow': { on: { hold: (g, c) => g.notch(at(g, c.seat, c.item.place).find((u) => !u.notch)) } },
+  'whistling-arch': { gives: { charge: 1 } },
+  'drowned-causeway': { gives: { roam: 1 } },
+  'crooked-beacon': { on: { take: (g, c) => { g.s.players[c.seat].embers++; } } },
+  'ash-pit': { ash: true },
+  'gossip-well': { on: { take: (g, c) => { g.draw(c.seat, 1); g.discardOldest(c.seat); } } },
+  'shearers-fold': { gives: { brace: 1 } },
+  'tumbled-cairn': { death: (g, owner) => g.kindle(owner, 1, true) },
+  'moth-gate': { freeBury: true },
+  'quiet-acre': { gives: { wary: 1 } },
 });
 
 export interface WardenFx {
-  power(g: Game, seat: Seat, t: Picked): void;
-  dawn?(g: Game, seat: Seat): void;
-  allyHurt?(g: Game, u: UnitInst, site: SiteIndex): void;
-  allyMove?(g: Game, u: UnitInst, to: SiteIndex): void;
-  allyDeath?(g: Game, u: UnitInst, site: SiteIndex): void;
+  power: Effect;
+  atCairnOnly?: boolean;
+  gives?(u: UnitInst): Keywords | undefined;
+  allyHurt?(g: Game, u: UnitInst): void;
+  allyMove?(g: Game, u: UnitInst): void;
+  allyDeath?(g: Game, seat: Seat): void;
 }
 export const WARDEN_FX = record<WardenFx>({
   'marl-osterby': {
-    power: (g, _s, t) => { g.damage(t.unit, 1); g.temp(t.unit, 2); },
-    allyHurt: (g, u) => g.buff(u, 1),
+    power: (g, c) => { g.damage(c.unit, 1); if (c.unit && findUnit(g.s, c.unit.uid)) g.temp(c.unit, 2); },
+    allyHurt: (g, u) => { if (g.once(u.owner, 'well-fired')) g.draw(u.owner, 1); },
   },
-  'wenna-loambridge': {
-    power: (g, _s, t) => { if (t.unit) g.buff(t.unit, 1, 1); },
-    dawn: (g, seat) => { for (const u of g.allies(seat)) g.heal(u, 1); },
-  },
+  'wenna-loambridge': { power: (g, c) => g.notch(c.unit), gives: (u) => (u.notch ? { brace: 1 } : undefined) },
   'tamsin-eelwright': {
-    power: (g, _s, t) => { if (t.unit) { g.keyword(t.unit, 'swift'); t.unit.moved = false; } },
-    allyMove: (g, u) => g.temp(u, 1),
+    atCairnOnly: true,
+    power: (g, c) => { if (c.unit) { g.recall([c.unit]); g.ready(c.unit); } },
+    allyMove: (g, u) => { if (g.once(u.owner, 'following-wind')) g.temp(u, 1); },
   },
-  'ivo-duskwell': {
-    power: (g, _s, t) => g.temp(t.unit, -2),
-    allyDeath: (g, u, site) => g.damage(g.front(site, foe(u.owner)), 1),
-  },
+  'ivo-duskwell': { power: (g, c) => g.temp(c.unit, -1), allyDeath: (g, seat) => { if (g.once(seat, 'answering-toll')) g.s.players[seat].embers++; } },
 });

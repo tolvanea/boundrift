@@ -87,6 +87,7 @@ export interface StackItem {
   place?: Place;            // where the source stood
   targets: Target[];
   onlyAt?: SiteIndex;       // played from buried: targets must be here
+  needs?: TargetSpec;       // a trigger still waiting for its target
 }
 export type TriggerName = 'arrive' | 'lastLight' | 'dawn' | 'dusk' | 'take' | 'hold' | 'attack' | 'defend' | 'other';
 
@@ -96,7 +97,13 @@ export type Pending =
   | { kind: 'assign'; seat: Seat; site: SiteIndex; total: number };                // order the enemies for clash damage
 
 /** mover acts first; `passes` counts passes in a row while nothing is waiting. */
-export interface Standoff { site: SiteIndex; mover: Seat; focus: Seat; passes: number }
+export interface Standoff {
+  site: SiteIndex; mover: Seat; focus: Seat; passes: number;
+  clash: boolean;           // both sides have been here: attackers and defenders are set
+  dividing: boolean;        // talking is over, damage is being divided
+}
+/** Where the turn stands. Everything but 'day' moves on by itself once nothing is waiting. */
+export type Step = 'dawn' | 'score' | 'kindle' | 'day' | 'dusk' | 'end';
 
 export type Phase = 'mulligan' | 'day' | 'over';
 export interface PlayerState {
@@ -108,9 +115,10 @@ export interface PlayerState {
   embers: number; glints: Record<WickOrder, number>;
   light: number; mulliganed: boolean;
   played: number;                                  // cards played this turn (chorus)
+  once: string[];                                  // once-a-turn effects already used
 }
 export interface GameState {
-  phase: Phase; turn: number;                      // counts both players' turns, from 1
+  phase: Phase; step: Step; turn: number;                      // counts both players' turns, from 1
   turnSeat: Seat; first: Seat;
   active: Seat;                                    // who must act now
   passes: number;                                  // passes in a row while something waits
@@ -124,7 +132,7 @@ export interface GameState {
   rng: number; nextUid: number;
 }
 
-type Shared = Pick<PlayerState, 'name' | 'warden' | 'wardenSpent' | 'companion' | 'discard' | 'wicks' | 'camp' | 'tools' | 'embers' | 'glints' | 'light' | 'mulliganed' | 'played'>
+type Shared = Pick<PlayerState, 'name' | 'warden' | 'wardenSpent' | 'companion' | 'discard' | 'wicks' | 'camp' | 'tools' | 'embers' | 'glints' | 'light' | 'mulliganed' | 'played' | 'once'>
   & { deckCount: number; wickDeckCount: number };
 /** A buried card's identity is known to its owner only. */
 export type SiteView = Omit<SiteState, 'buried'> & { buried: { seat: Seat; card: CardInst | null; turn: number } | null };
