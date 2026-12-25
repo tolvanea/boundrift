@@ -4,6 +4,7 @@ import { validateDeck } from '../../shared/decks.ts';
 import { WARDEN } from '../../shared/wardens.ts';
 import { allDecks, chooseDeck, chosenDeck, getName, plain, setName, type SavedDeck } from '../lib/store.ts';
 import { isMuted, setMuted } from '../lib/sound.ts';
+import { setTheme, THEMES, useTheme } from '../lib/theme.ts';
 import { Portrait } from './Card.tsx';
 import { Icon } from './Icon.tsx';
 
@@ -38,6 +39,14 @@ export function Sheet({ title, onClose, children, wide }: { title: string; onClo
 export function MuteButton() {
   const [m, set] = useState(isMuted());
   return <button class="icon-btn" aria-pressed={m} aria-label={m ? 'Turn sound on' : 'Turn sound off'} title={m ? 'Turn sound on' : 'Turn sound off'} onClick={() => { setMuted(!m); set(!m); }}><Icon name={m ? 'mute' : 'sound'} /></button>;
+}
+export function ThemePicker() {
+  const now = useTheme();
+  return (
+    <fieldset class="themes"><legend>Colours</legend>
+      <div class="theme-options">{THEMES.map(([id, name]) => <button key={id} class="theme-option" data-theme={id} aria-pressed={id === now} onClick={() => setTheme(id)}><i /><span>{name}</span></button>)}</div>
+    </fieldset>
+  );
 }
 export function NameField({ onChange }: { onChange?: (n: string) => void }) {
   const [n, set] = useState(getName());

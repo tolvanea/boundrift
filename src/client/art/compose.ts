@@ -96,9 +96,9 @@ function vert(r: () => number, x: number, y0: number, y1: number): string {
   for (let y = y0; d * (y1 - y) > 0; y += d * 6 * (0.6 + r() * 0.8)) s += `L${(x + (r() - 0.5) * 2.2).toFixed(1)} ${y.toFixed(1)}`;
   return s;
 }
-export function installFrames(): void {
+export function installFrames(ink: string): void {
   const set = document.documentElement.style;
-  const f: Record<string, string> = { ink: '#1b2430', paper: '#e6e4db', amber: '#f0b13c', foe: '#9ccbe0', red: '#c5432a', faint: '#8b9099' };
+  const f: Record<string, string> = { ink, paper: '#e6e4db', amber: '#f0b13c', foe: '#9ccbe0', red: '#c5432a', faint: '#8b9099' };
   Object.entries(f).forEach(([name, fill], i) => set.setProperty(`--frame-${name}`, frame(fill, 40 + i)));
   const grain = `<svg xmlns="http://www.w3.org/2000/svg" width="220" height="220"><filter id="g"><feTurbulence type="fractalNoise" baseFrequency=".55" numOctaves="3" stitchTiles="stitch"/><feColorMatrix values="0 0 0 0 .1 0 0 0 0 .12 0 0 0 0 .16 0 0 0 -2.2 1.12"/></filter><rect width="220" height="220" filter="url(#g)" opacity=".24"/></svg>`;
   set.setProperty('--grain', `url("data:image/svg+xml,${encodeURIComponent(grain)}")`);

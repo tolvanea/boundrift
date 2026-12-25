@@ -1,12 +1,13 @@
 import { render } from 'preact';
-import { installFrames } from './art/compose.ts';
 import { Moor } from './art/Scene.tsx';
 import { go, usePath } from './lib/router.ts';
+import { applyTheme } from './lib/theme.ts';
 import { Decks } from './screens/Decks.tsx';
 import { Home } from './screens/Home.tsx';
 import { Practice, Room } from './screens/Play.tsx';
 import { RulesBody } from './screens/Rules.tsx';
 import { Icon } from './ui/Icon.tsx';
+import './styles/themes.css';
 import './styles/base.css';
 import './styles/cards.css';
 import './styles/pages.css';
@@ -21,5 +22,5 @@ function App() {
   if (path === '/rules') return <div class="page"><Moor round={4} /><section class="panel rules-page"><header><button class="btn" onClick={() => go('/')}><Icon name="back" />Start</button><h1>How to play</h1></header><RulesBody /></section></div>;
   return <Home />;
 }
-installFrames();
+applyTheme();
 render(<App />, document.getElementById('app')!);

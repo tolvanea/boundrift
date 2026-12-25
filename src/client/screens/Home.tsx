@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { Cairn, Moor } from '../art/Scene.tsx';
+import { Fountain } from '../art/Scene.tsx';
 import { go } from '../lib/router.ts';
 import { markJoined } from '../lib/store.ts';
 import { createRoom, joinQueue } from '../net/online.ts';
 import { clearPractice, savedPractice, type BotLevel } from '../net/practice.ts';
-import { DeckPicker, MuteButton, NameField } from '../ui/bits.tsx';
+import { DeckPicker, MuteButton, NameField, ThemePicker } from '../ui/bits.tsx';
 import { Icon } from '../ui/Icon.tsx';
 
 /** Which room came from the stranger queue, so the waiting text fits. */
@@ -19,9 +19,9 @@ export function Home() {
   };
   const practise = (level: BotLevel, resume = false) => { if (!resume) clearPractice(); go(`/practice?level=${level}`); };
   return (
-    <div class="page home"><Moor round={3} />
+    <div class="page home"><Fountain />
       <div class="home-grid">
-        <header class="title"><Cairn lit="me" /><div><h1>Cairnlight</h1><p>A card game for two, on a moor, before the light goes.</p></div></header>
+        <header class="title"><h1>Cairnlight</h1><p>A card game for two, on a moor, before the light goes.</p></header>
         {queue ? <Queue onStop={() => setQueue(false)} /> : <>
           <section class="panel play"><h2>Play</h2>
             <button class="choice main" disabled={busy} onClick={friend}><Icon name="share" /><span><b>{busy ? 'Making a room…' : 'Play a friend'}</b><small>Get a link to send them</small></span></button>
@@ -31,9 +31,10 @@ export function Home() {
             {savedPractice() && <button class="btn" onClick={() => practise('normal', true)}>Continue the practice game</button>}
             {error && <p class="error" role="alert">{error}</p>}
           </section>
-          <section class="panel you"><NameField /><DeckPicker />
+          <section class="panel you"><NameField /><DeckPicker /><ThemePicker />
             <div class="row"><button class="btn" onClick={() => go('/decks')}><Icon name="deck" />Build decks</button><button class="btn" onClick={() => go('/rules')}><Icon name="book" />How to play</button><MuteButton /></div></section>
         </>}
+        <footer class="home-foot"><a href="https://github.com/tolvanea/boundrift" target="_blank" rel="noopener noreferrer"><Icon name="fork" />Fork me on GitHub</a></footer>
       </div>
     </div>
   );

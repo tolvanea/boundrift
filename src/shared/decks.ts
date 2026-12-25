@@ -13,17 +13,21 @@ const list = (s: string): string[] => {
 
 export const STARTER_DECKS: Deck[] = [
   { name: 'Hot Hands', warden: 'marl-osterby', companion: 'brindle-the-kiln-cat', wicks: { kiln: 8, tide: 4 }, sites: ['whistling-arch', 'ash-pit', 'crooked-beacon'],
-    cards: list(`3 bellows-hand crackle-hound anvil-sister stray-ember squall-gull causeway-dog shell-pedlar
-      2 kindling-wren slag-boar last-coal hammer-chorus open-the-kiln reed-otter red-tongs long-stick-drover back-to-the-sea`) },
+    cards: list(`3 bellows-hand crackle-hound anvil-sister stray-ember squall-gull causeway-dog
+      2 shell-pedlar kindling-wren slag-boar clinker-imp bank-the-fire hammer-chorus open-the-kiln the-long-spoon red-tongs road-tinker
+      1 sparrow-bomb`) },
   { name: 'Slow Green', warden: 'wenna-loambridge', companion: 'old-burdock', wicks: { moss: 8, hush: 4 }, sites: ['peat-hollow', 'shearers-fold', 'tumbled-cairn'],
-    cards: list(`3 hedge-sapling lichen-toad nut-hoarder thorn-hedge spore-gatherer bracken-ram taproot
-      2 late-bloomer hollow-oak-bear bark-poultice a-wet-spring wick-trimmer masked-mourner crows-due tollgate-twins hazel-crook`) },
+    cards: list(`3 lichen-toad berry-scout ring-oak thorn-hedge spore-gatherer bracken-ram
+      2 hedge-sapling nut-hoarder taproot graft-upon-graft hollow-oak-bear bark-poultice masked-mourner crows-due tramping-scholar tollgate-twins
+      1 the-old-growth`) },
   { name: 'Night Ferry', warden: 'tamsin-eelwright', companion: 'pilchard-and-oar', wicks: { tide: 8, moss: 4 }, sites: ['drowned-causeway', 'moth-gate', 'gossip-well'],
-    cards: list(`3 reed-otter reed-raft one-legged-heron squall-gull lock-keeper lichen-toad causeway-dog
-      2 undertow-eel fair-crossing turn-the-tide rain-all-week back-to-the-sea nut-hoarder bark-poultice cairn-mason peat-ox`) },
+    cards: list(`3 reed-otter reed-raft marsh-pike squall-gull lock-keeper causeway-dog lichen-toad
+      2 tide-reader undertow-eel shell-pedlar turn-the-tide back-to-the-sea cairn-mason peat-ox hollow-oak-bear
+      1 last-ferry two-currents`) },
   { name: 'Low Bell', warden: 'ivo-duskwell', companion: 'the-sexton-crow', wicks: { hush: 8, kiln: 4 }, sites: ['quiet-acre', 'tumbled-cairn', 'ash-pit'],
-    cards: list(`3 tallow-moth wick-trimmer marrow-leech masked-mourner fen-bellringer kindling-wren stray-ember
-      2 bier-crow fog-shepherd open-the-kiln crows-due causeway-dog the-long-quiet crackle-hound tollgate-twins peat-ox`) },
+    cards: list(`3 tallow-moth wick-trimmer marrow-leech masked-mourner fen-bellringer kindling-wren
+      2 pall-bearer night-porter bier-crow fog-shepherd open-the-kiln stray-ember moth-eaten-psalm ninth-toll causeway-dog the-long-quiet
+      1 peat-ox`) },
 ];
 
 /** Orders a warden's deck may use. */
@@ -41,12 +45,15 @@ export function validateDeck(deck: unknown): { ok: true; deck: Deck } | { ok: fa
     if (!Array.isArray(cards) || cards.length > RULES.deckMax - 1) return no(`A deck has at most ${RULES.deckMax} cards.`);
     if (cards.length + 1 < RULES.deckMin) return no(`A deck has at least ${RULES.deckMin} cards, companion included.`);
     const orders = legalOrdersFor(warden), clean: string[] = [], count = new Map<string, number>([[companion, 1]]);
+    let keepsakes = 0;
     for (let i = 0; i < cards.length; i++) {
       const id: unknown = cards[i], def = typeof id === 'string' ? CARD[id] : undefined;
       if (!def || def.token) return no('The deck has an unknown card.');
       if (!orders.includes(def.order)) return no("Use the warden's two orders and wayfarers only.");
-      if (def.companionOf && def.companionOf !== warden) return no(`${def.name} follows another warden.`);
+      if (def.keepsakeOf && def.keepsakeOf !== warden) return no(`${def.name} belongs to another warden.`);
+      if (def.keepsakeOf && ++keepsakes > RULES.keepsakes) return no(`At most ${RULES.keepsakes} keepsakes in a deck.`);
       const n = (count.get(def.id) ?? 0) + 1;
+      if (n > 1 && def.keywords?.singular) return no(`${def.name} is singular: one copy only.`);
       if (n > RULES.maxCopies) return no(`At most ${RULES.maxCopies} copies of ${def.name}.`);
       count.set(def.id, n);
       clean.push(def.id);

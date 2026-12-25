@@ -10,3 +10,7 @@
 - 2026-12-24 API limited to 60 requests/min per address through the `ratelimits` binding. Cloudflare advises against IP keys, but players are anonymous so there is no other key. Its docs do not state free-plan availability: if the first deploy rejects it, delete `ratelimits` from wrangler.jsonc (the code tolerates its absence).
 - 2026-12-25 Rules v2 (user's request): same mechanics as Riftbound 1v1, replacing alternating actions, three sites, health and dusk clashes. Reverses the 2026-12-24 "no reaction stack" and "later rounds give more light" choices. Names, cards, art and wording stay original; no card-for-card copies.
 - 2026-12-25 Git, local only. `main` holds version 1; rules v2 is built on branch `rules-v2` so `main` stays playable.
+- 2026-12-25 Full rules parity with Riftbound 1v1 (user's request): player-ordered triggers, optional and multiple targets, tools on the stack, and every remaining keyword under our own names. Left out on purpose: best of three, multiplayer, six domains.
+- 2026-12-25 `main` fast-forwarded to `rules-v2` at the user's request; replaces the split above. Version 1 stays reachable as commit `89e4cef`.
+- 2026-12-25 Dark Plum theme is the default (user asked for darker, white on dark purple); the light look stays as Paper. The theme is a per-browser choice, not part of a match.
+- 2026-12-25 Licence is WTFPL: the user chose it. The start page links to the public repo.

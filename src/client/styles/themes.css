@@ -1,0 +1,33 @@
+/* Colour roles. Every theme fills the same names; the other stylesheets use only these.
+   ink = text, line = borders, paper* = surfaces, block = solid dark shapes in every theme (costs, stats, banners),
+   go = main button, on-light = text on amber and pale blue, o-keep = how much of an order's colour its small icons keep. */
+:root {
+  color-scheme: dark;
+  --me: #f0b13c; --foe: #9ccbe0; --on-light: #1b1626; --wayfarer: #a87f45;
+  --kiln: #c4452b; --moss: #4f7c38; --tide: #3377a5; --hush: #a34c87; --red: #c4452b; --red-hover: #a5361f; --red-text: #ff9c80; --o-keep: 45%;
+  --on-block: #f6f3fb; --on-go: #ffffff; --veil: #08060ecc; --veil-low: #08060e99; --shadow: #00000066; --tint: #ffffff12;
+  --bad-bg: #56302f; --good-bg: #31472f;
+}
+[data-theme=plum] {
+  --ground: #1a1128; --ink: #f6f2fc; --ink2: #c9bcdf; --paper: #281b3d; --paper2: #1f1431; --paper3: #37274f; --raise: #493566; --line: #8a75ad; --faint: #665486; --dim: #2b2140; --disabled: #5a4b73;
+  --block: #130b1f; --go: #7650c0; --go-hover: #8862d2; --on-go-soft: #f1eafd; --on-block-soft: #c3b6d8; --bar: #150d23f2; --chip: #35264f; --off: #4b3c67;
+  --lane: #a98fdc1f; --lane-line: #a98fdc4d; --cairn: #6d5c8c; --cairn-cut: #c5b7dd; --niche: #170e26; --niche-stone: #9d8cba; --fig: #1f1431;
+}
+[data-theme=midnight] {
+  --ground: #0e1726; --ink: #f0f5fb; --ink2: #b4c4d8; --paper: #172437; --paper2: #111c2c; --paper3: #22334b; --raise: #304562; --line: #6a87aa; --faint: #4a617e; --dim: #1b293c; --disabled: #45566c;
+  --block: #0a111d; --go: #2b6cb0; --go-hover: #3a7dc3; --on-go-soft: #eaf3fc; --on-block-soft: #b3c2d4; --bar: #0b1320f2; --chip: #22334b; --off: #35475f;
+  --lane: #86b0de1c; --lane-line: #86b0de47; --cairn: #4f6885; --cairn-cut: #adc2d9; --niche: #0c1523; --niche-stone: #89a0ba; --fig: #111c2c;
+}
+[data-theme=coal] {
+  --ground: #151416; --ink: #f5f3ef; --ink2: #c3beb7; --paper: #232224; --paper2: #1a191b; --paper3: #313033; --raise: #434146; --line: #85807d; --faint: #5d5959; --dim: #28272a; --disabled: #57545a;
+  --block: #0e0d0f; --go: #a94a26; --go-hover: #bd5930; --on-go-soft: #fbe5da; --on-block-soft: #c0bbb4; --bar: #111012f2; --chip: #313033; --off: #484549;
+  --lane: #d8cfc41a; --lane-line: #d8cfc440; --cairn: #63605f; --cairn-cut: #bcb6ae; --niche: #121113; --niche-stone: #9c9690; --fig: #1a191b;
+}
+[data-theme=paper] {
+  color-scheme: light;
+  --kiln: #b83c25; --moss: #4a7234; --tide: #2a678f; --hush: #7b3d64; --red: #b83c25; --red-hover: #97290f; --red-text: #98290f; --o-keep: 100%; --on-light: #1b2430;
+  --ground: #46535d; --ink: #1b2430; --ink2: #46505d; --paper: #e6e4db; --paper2: #d5d3c8; --paper3: #f1efe7; --raise: #fff; --line: #1b2430; --faint: #8b9099; --dim: #d3d3cd; --disabled: #8b939b;
+  --block: #1b2430; --on-block: #f1efe7; --go: #1b2430; --go-hover: #33465c; --on-go: #f1efe7; --on-go-soft: #c3cad0; --on-block-soft: #c3cad0; --bar: #1b2430f2; --chip: #334153; --off: #425164;
+  --lane: #e6e4db2e; --lane-line: #1b243040; --cairn: #35414e; --cairn-cut: #98a2a6; --niche: #22303f; --niche-stone: #a3adb1; --fig: #7a8a95;
+  --veil: #131b26b8; --veil-low: #131b2680; --shadow: #1b243066; --tint: #ffffff55; --bad-bg: #f0d9c4; --good-bg: #dbe5c8;
+}

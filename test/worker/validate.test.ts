@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { Bucket, CODE_RE, cleanName, originAllowed, parseAction, parseMessage, randomCode, secretShuffle } from '../../src/worker/validate.ts';
+import { STARTER_DECKS } from '../../src/shared/decks.ts';
+import { createGame } from '../../src/shared/engine.ts';
+import { Bucket, CODE_RE, cleanName, hideWickOrder, originAllowed, parseAction, parseMessage, randomCode, secretShuffle } from '../../src/worker/validate.ts';
 
 const token = 'a'.repeat(16);
 
@@ -12,6 +14,15 @@ describe('worker input checks', () => {
   it('shuffles without losing cards', () => {
     const cards = Array.from({ length: 30 }, (_, i) => i);
     expect(secretShuffle(cards).sort((a, b) => a - b)).toEqual(cards);
+  });
+  it('hides the wick order that the seed gives, without losing wicks', () => {
+    const { state } = createGame({ seed: 5, first: 0, players: [{ name: 'A', deck: STARTER_DECKS[0] }, { name: 'B', deck: STARTER_DECKS[1] }] });
+    const order = (s: typeof state, seat: number) => s.players[seat].wickDeck.map((w) => w.uid);
+    const tries = Array.from({ length: 20 }, () => hideWickOrder(state));
+    for (const seat of [0, 1]) {
+      expect(new Set(tries.map((s) => order(s, seat).join())).size).toBeGreaterThan(1);
+      for (const s of tries) expect(order(s, seat).sort((a, b) => a - b)).toEqual(order(state, seat).sort((a, b) => a - b));
+    }
   });
   it('checks origins', () => {
     expect(originAllowed('https://game.example', 'https://game.example/api/rooms')).toBe(true);

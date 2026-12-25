@@ -1,5 +1,5 @@
 import type { ComponentChildren } from 'preact';
-import type { CardDef, Keywords, UnitInst } from '../../shared/types.ts';
+import type { CardDef, Fee, Keywords, UnitInst } from '../../shared/types.ts';
 import { CARD } from '../../shared/cards.ts';
 import { WARDEN } from '../../shared/wardens.ts';
 import { cardArt, blockArt } from '../art/compose.ts';
@@ -17,6 +17,9 @@ const list = (k: Keywords | undefined): [string, number][] => Object.entries(k ?
 const Keys = ({ keys }: { keys: [string, number][] }) => <span class="keys">{keys.map(([k, n]) => <span class="key" key={k}><Icon name={k} />{keywordLabel(k, n)}</span>)}</span>;
 /** Marks of the card's order that must be paid with glints. */
 export const Marks = ({ n, order }: { n: number; order: string }) => <>{Array.from({ length: n }, (_, i) => <i key={i} class={`mark o-${order}`} />)}</>;
+const Price = ({ fee, order }: { fee: Fee; order: string }) => <span class="mini-cost">{fee.cost > 0 && <><Icon name="ember" />{fee.cost}</>}<Marks n={fee.marks} order={order} /></span>;
+/** Keywords a tool passes on to the unit that carries it. */
+const GIVEN = ['guard', 'lag', 'roam', 'charge', 'brace', 'wary', 'forage'];
 const speeds = (def: CardDef): [string, number][] => (def.speed === 'plain' ? [] : [[def.speed, 1]]);
 
 /** `power` is what a unit is worth right now; without it the printed number is shown. */
@@ -30,11 +33,14 @@ export function CardFace({ def, size = 'hand', power, dim }: { def: CardDef; siz
       <div class="card-body">
         {keys.length > 0 && <Keys keys={keys} />}
         {def.text && <p><RulesText text={def.text} /></p>}
-        {def.fit && size !== 'hand' && <p><b>Fit</b> {def.fit.cost}: +{def.power} power{def.keywords ? ' and its keywords' : ''}.</p>}
+        {def.stir && <p><b>Stir</b> <Price fee={def.stir} order={def.order} /></p>}
+        {def.echo && <p><b>Echo</b> <Price fee={def.echo} order={def.order} /></p>}
+        {def.ebb && <p><b>Ebb</b> <Price fee={def.ebb} order={def.order} /></p>}
+        {def.fit && size !== 'hand' && <p><b>Fit</b> <Price fee={def.fit} order={def.order} />: +{def.power} power{Object.keys(def.keywords ?? {}).some(k => GIVEN.includes(k)) ? ' and its keywords' : ''}.</p>}
       </div>
       <div class="card-foot">
         {def.type === 'unit' ? <Stat v={power ?? def.power!} base={def.power!} /> : <span class="rite-tag">{def.type === 'tool' ? 'Tool' : 'Rite'}</span>}
-        <span class="order-tag">{size === 'big' ? `${ORDER_NAME[def.order]}${def.token ? ' · token' : def.companionOf ? ' · companion' : ''}` : ''}</span>
+        <span class="order-tag">{size === 'big' ? `${ORDER_NAME[def.order]}${def.token ? ' · token' : def.companionOf ? ' · companion' : def.keepsakeOf ? ' · keepsake' : ''}` : ''}</span>
       </div>
     </div>
   );
@@ -45,16 +51,18 @@ export function Stat({ v, base }: { v: number; base: number }) {
 
 /** Big readable version with the meaning of every word on it. */
 export function CardDetail({ def, unit, power, extra }: { def: CardDef; unit?: UnitInst; power?: number; extra?: ComponentChildren }) {
-  const keys = [...speeds(def), ...list(def.keywords), ...list(unit?.tempKeywords)];
+  const fees = (['stir', 'echo', 'ebb'] as const).flatMap((k): [string, number][] => (def[k] ? [[k, 1]] : []));
+  const keys = [...speeds(def), ...list(def.keywords), ...list(unit?.tempKeywords), ...fees];
   const triggers = Object.keys(TRIGGER_TEXT).filter(t => def.text.includes(t + ':'));
   return (
     <div class="detail">
       <CardFace def={def} size="big" power={power} />
-      {(keys.length > 0 || triggers.length > 0 || unit || extra) && <div class="detail-notes">
-        {unit && <p><b>Now:</b> {power} power{unit.damage ? `, ${unit.damage} damage` : ''}{unit.notch ? ', notched' : ''}{unit.dazed ? ', dazed' : ''}{unit.spent ? ', spent' : ', ready'}.</p>}
+      {(keys.length > 0 || triggers.length > 0 || unit || def.keepsakeOf || extra) && <div class="detail-notes">
+        {unit && <p><b>Now:</b> {power} power{unit.damage ? `, ${unit.damage} damage` : ''}{unit.notch ? ', notched' : ''}{unit.dazed ? ', dazed' : ''}{unit.stirred ? ', stirred' : ''}{unit.spent ? ', spent' : ', ready'}.</p>}
         {unit?.tools.map(t => <p key={t.uid}><b>{CARD[t.def].name}</b> fitted</p>)}
         {keys.map(([k, n]) => <p key={k}><b>{keywordLabel(k, n)}</b> {KEYWORD_TEXT[k]}</p>)}
         {triggers.map(t => <p key={t}><b>{t}</b> {TRIGGER_TEXT[t]}.</p>)}
+        {def.keepsakeOf && <p><b>Keepsake</b> Only for {WARDEN[def.keepsakeOf].name}'s decks, 3 keepsakes in all.</p>}
         {extra}
       </div>}
     </div>

@@ -42,3 +42,6 @@ Runs on the Workers Free plan. Pages, scripts and styles are free and unlimited.
 
 ## For developers and agents
 See `AGENTS.md`.
+
+## Licence
+[WTFPL](LICENSE): do what the fuck you want to. Packages installed through npm keep their own licences.

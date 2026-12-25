@@ -33,10 +33,10 @@ function viewOf(s: GameState, seat: Seat): PlayerView {
 
 function side(s: GameState, seat: Seat): number {
   const p = s.players[seat], foe = other(seat);
-  let v = 1.6 * Math.min(p.hand.length, 8) + 0.9 * p.wicks.length + 0.25 * p.wicks.filter((w) => !w.spent).length;
+  let v = 1.6 * Math.min(p.hand.length, 8) + 0.9 * p.wicks.length + 0.25 * p.wicks.filter((w) => !w.spent).length + 0.35 * Math.min(p.lore, 8);
   for (const place of PLACES) for (const u of unitsAt(s, seat, place)) {
     v += 1.1 + powerOf(s, u, place) - 0.6 * u.tempPower - (u.dazed ? 0.3 : 0) + (u.spent ? 0 : 0.35) + 0.9 * u.tools.length;
-    for (const k of Object.keys(u.keywords)) v += k === 'bury' || k === 'eager' ? 0 : 0.3;
+    for (const k of Object.keys(u.keywords)) v += ['bury', 'eager', 'omen', 'deft', 'pounce', 'singular'].includes(k) ? 0 : 0.3;
   }
   v += 1.2 * p.tools.length;
   for (const i of [0, 1] as const) {
@@ -62,6 +62,15 @@ function mulligan(view: PlayerView): Action {
   const cards = view.me.hand.filter((c) => CARD[c.def].cost >= 5).sort((a, b) => CARD[b.def].cost - CARD[a.def].cost).slice(0, RULES.mulliganMax);
   return { type: 'mulligan', cards: cards.map((c) => c.uid) };
 }
+/** Choices about unseen or unvalued cards, where trying the action out tells nothing. */
+function quiet(view: PlayerView): Action | null {
+  const q = view.pending, wicks = view.me.wicks.length, dear = (def: string): boolean => CARD[def].cost > wicks + 2;
+  if (view.active !== view.seat) return null;
+  if (q?.kind === 'omen') return { type: 'answer', yes: !!q.card && (dear(q.card.def) || (wicks >= 7 && CARD[q.card.def].cost <= 1)) };
+  if (q?.kind !== 'discard') return null;
+  const hand = view.me.hand.slice().sort((a, b) => CARD[a.def].cost - CARD[b.def].cost), top = hand[hand.length - 1];
+  return { type: 'discard', card: (dear(top.def) ? top : hand[0]).uid };
+}
 const keyOf = (view: PlayerView, a: Action): string => {
   const def = 'card' in a ? view.me.hand.find((c) => c.uid === a.card)?.def : undefined; // copies of a card need judging once
   return JSON.stringify(def ? { ...a, card: def } : a);
@@ -70,6 +79,7 @@ const keyOf = (view: PlayerView, a: Action): string => {
 export function chooseBotAction(view: PlayerView, rand: () => number, level: 'easy' | 'normal'): Action {
   if (view.phase === 'mulligan') return level === 'easy' ? { type: 'mulligan', cards: [] } : mulligan(view);
   const actions = legalActions(view), seat = view.seat;
+  if (level === 'normal') { const a = quiet(view); if (a) return a; }
   if (actions.length < 2) return actions[0] ?? { type: 'pass' };
   if (level === 'easy' && rand() < 0.25) return actions[Math.floor(rand() * actions.length)];
   const s = stateFromView(view), noise = level === 'easy' ? 6 : 0.05, seen = new Set<string>();

@@ -2,10 +2,15 @@
 - `src/shared/` pure engine, cards, bot, contracts (`api.md`, `types.ts`, `protocol.ts`). Used by client, worker, tests.
 - `src/worker/index.ts` router; `match.ts` `MatchRoom` DO (one per room code: seats, state, turn clock via alarm, reconnect, rematch); `lobby.ts` `Lobby` DO (one global queue that pairs strangers).
 - `src/client/` Preact SPA built by Vite to `dist/`, served as Workers static assets (free, do not count as Worker requests).
+- Colours: `styles/themes.css` gives every theme the same role names (text, line, surfaces, solid blocks, main button); other stylesheets use the roles, so text and dark blocks never share one variable. `lib/theme.ts` holds the choice (local storage) and the dark ground colours, and reprints the frames in the line colour. New theme: one block there, one entry in `THEMES`, one in `DUSK`.
+- Scenery (`art/Scene.tsx`): `Moor` = battlefield, `Fountain` = title screen. Each is drawn once from a fixed seed in four inks (ground, path, rock, bush) that are CSS variables on the svg, so rounds and themes only recolour it.
 - Practice against the bot runs wholly in the browser with the same engine.
 - Data flow online: client action → DO `applyAction` → persist → redacted snapshot + events to each seat → client animates events, then shows the snapshot.
 - Engine files: `core.ts` (turn machine `advance()`, stack, standoffs, clash, primitives), `effects.ts` (what cards, cairns and wardens do), `engine.ts` (public API, validation, views, `legalActions`), `bot.ts`.
-- One action = `perform` (checks fully, then changes) + `advance` (runs everything that needs no decision and stops with `active` set to whoever must act). Triggers go on the stack; `pending` holds a target or damage-order choice.
+- One action = `perform` (checks fully, then changes) + `advance` (runs everything that needs no decision and stops with `active` set to whoever must act). Triggers go on the stack; `pending` holds the one open choice (target, may, order, omen, discard, split, assign); simultaneous triggers wait in `arriving` until they are ordered.
+- Effects never pick for a player: an effect that needs a choice sets `pending` through the `ask…` helpers and `advance` continues after the answer.
+- A room or practice game saved under older rules is dropped, not migrated.
+- Tests: `rules` (each mechanic), `engine`, `cards`, `random-decks` and `engine-fuzz` (legal-action fuzzing; helpers in `fuzz.ts`), `bot`. Split in files so vitest can run them side by side.
 - The worker reuses the engine's `parseAction`; a timeout plays `defaultAction`.
 - The client passes automatically when passing is the only option, or when the player's own card is on top of the stack (`controller.ts`). The engine keeps the strict priority rule.
 - Local extra servers for tests: `npm exec -- wrangler dev --port N --inspector-port M --persist-to <dir>`; stop them with `pkill -f <dir>`, killing the npm parent leaves workerd running.

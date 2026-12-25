@@ -6,7 +6,7 @@ import { applyAction, createGame, eventsFor, forfeit, GameError, viewFor, defaul
 import { validateDeck } from '../shared/decks.ts';
 import { CLOSE, answerClose, upgradeResponse } from './env.ts';
 import type { Env } from './env.ts';
-import { Bucket, parseMessage, randomU32, secretShuffle } from './validate.ts';
+import { Bucket, hideWickOrder, parseMessage, randomU32, secretShuffle } from './validate.ts';
 import type { ParsedMsg } from './validate.ts';
 
 type RoomKind = 'friend' | 'stranger';
@@ -44,6 +44,10 @@ export class MatchRoom extends DurableObject<Env> {
     super(ctx, env);
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair(PING, PONG));
     this.room = ctx.storage.kv.get<Room>('room') ?? null;
+    if (this.room?.state && !this.room.state.arriving) { // a match saved under older rules cannot go on
+      this.room = null;
+      void ctx.blockConcurrencyWhile(() => ctx.storage.deleteAll());
+    }
   }
 
   // ---- called by the router and the lobby -------------------------------------------------
@@ -243,7 +247,7 @@ export class MatchRoom extends DurableObject<Env> {
 
   private startGame(room: Room, first: Seat): Promise<void> {
     // The engine seed has only 32 bits. Shuffling the lists here first means that even a player who
-    // brute-forces the seed from their own hand learns nothing about the foe's cards.
+    // brute-forces the seed from their own hand learns nothing about the foe's cards. Wicks are shuffled after.
     const player = (seat: Seat) => {
       const { name, deck } = room.seats[seat]!;
       return { name, deck: { ...deck, cards: secretShuffle(deck.cards) } };
@@ -254,7 +258,8 @@ export class MatchRoom extends DurableObject<Env> {
     room.gameSeq = room.seq + 1;
     room.deadline = null;
     room.state = null;
-    return this.advance(room, createGame({ seed: randomU32(), first, players: [player(0), player(1)] }));
+    const { state, events } = createGame({ seed: randomU32(), first, players: [player(0), player(1)] });
+    return this.advance(room, { state: hideWickOrder(state), events });
   }
 
   /** Every change of the game state goes through here: clock, one write, one snapshot per seat. */

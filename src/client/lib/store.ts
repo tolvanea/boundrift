@@ -79,7 +79,7 @@ export function encodeDeck(d: Deck): string {
   return `CL2.${short(d.warden)}.${short(d.companion)}.${(d.wicks[WARDEN[d.warden].orders[0]] ?? 0).toString(36)}.${d.sites.map(short).join('')}.${cards}.${encodeURIComponent(d.name).replace(/\./g, '%2E')}`;
 }
 export function decodeDeck(code: string): Deck | null {
-  const m = /^CL2\.([0-9a-z]{4})\.([0-9a-z]{4})\.([0-9a-c])\.((?:[0-9a-z]{4}){0,3})\.((?:[0-9a-z]{4}[1-9]){0,60})\.(.{0,200})$/.exec(code.replace(/\s+/g, ''));
+  const m = /^CL2\.([0-9a-z]{4})\.([0-9a-z]{4})\.([0-9a-c])\.((?:[0-9a-z]{4}){0,3})\.((?:[0-9a-z]{4}[1-9]){0,120})\.(.{0,200})$/.exec(code.replace(/\s+/g, ''));
   if (!m) return null;
   const warden = Object.keys(WARDEN).find(w => short(w) === m[1]);
   if (!warden) return null;

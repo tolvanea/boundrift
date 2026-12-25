@@ -2,6 +2,7 @@
   "name": "cairnlight",
   "version": "0.1.0",
   "private": true,
+  "license": "WTFPL",
   "type": "module",
   "scripts": {
     "setup": "NODE_OPTIONS=--dns-result-order=ipv4first npm install --no-audit --no-fund",

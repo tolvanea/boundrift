@@ -1,5 +1,5 @@
 /** Pure checks on untrusted input. No Worker APIs, so vitest can run them directly. */
-import type { Action } from '../shared/types.ts';
+import type { Action, GameState } from '../shared/types.ts';
 import { GameError, parseAction as readAction } from '../shared/engine.ts';
 import { EMOTES, LIMITS } from '../shared/protocol.ts';
 import type { EmoteId } from '../shared/protocol.ts';
@@ -31,6 +31,12 @@ export function secretShuffle<T>(items: readonly T[]): T[] {
     [out[i], out[j]] = [out[j], out[i]];
   }
   return out;
+}
+
+/** A new game whose wick decks are in an order that cannot be worked out from the 32-bit engine seed. */
+export function hideWickOrder(state: GameState): GameState {
+  const [a, b] = state.players;
+  return { ...state, players: [{ ...a, wickDeck: secretShuffle(a.wickDeck) }, { ...b, wickDeck: secretShuffle(b.wickDeck) }] };
 }
 
 const isLocal = (hostname: string) =>

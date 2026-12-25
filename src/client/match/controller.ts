@@ -137,15 +137,17 @@ export class MatchController {
       const same = ev[i + 1]?.t === e.t;
       switch (e.t) {
         case 'play': return e.seat === foe ? 1150 : 200;
-        case 'stack': return e.item.seat === foe && e.item.kind === 'power' ? 1000 : 160;
+        case 'stack': return e.item.seat === foe && e.item.kind === 'power' ? 1000 : e.item.kind === 'fit' || e.item.kind === 'stir' ? 500 : 160;
         case 'summon': return 220;
         case 'move': return 380;
         case 'bury': case 'unearth': return 400;
         case 'standoff': return 450;
         case 'clash': return 420;
         case 'damage': return same ? 65 : 430;
+        case 'discard': case 'toolLost': case 'stir': return 300;
+        case 'lore': return 200;
         case 'buff': case 'keyword': case 'daze': return same ? 50 : 300;
-        case 'death': case 'bounce': return same ? 50 : 360;
+        case 'lost': case 'death': case 'bounce': return same ? 50 : 360;
         case 'light': return 520;
         case 'lightDenied': return 700;
         case 'draw': return same ? 60 : 160;
@@ -166,7 +168,7 @@ export class MatchController {
       if (e.t === 'play' || e.t === 'stack') this.showcase = null;
       if (e.t === 'turnStart' || e.t === 'lightDenied') this.banner = null;
       if (e.t === 'light') { this.orbs = []; this.bump = null; }
-      if ((e.t === 'death' || e.t === 'bounce') && ev[i + 1]?.t !== e.t) this.bury(v);
+      if ((e.t === 'death' || e.t === 'bounce' || e.t === 'lost') && ev[i + 1]?.t !== e.t) this.bury(v);
     }
     if (!this.skipping && ev.some(e => e.t === 'gameOver')) await this.wait(400);
   }
@@ -199,6 +201,7 @@ export class MatchController {
       case 'play':
         if (e.from === 'companion') side!.companion = null;
         else if (e.from === 'buried') { for (const x of v.sites) if (x.buried?.seat === e.seat) x.buried = null; }
+        else if (e.from === 'discard') side!.discard = side!.discard.filter(x => x.uid !== e.uid);
         else if (mine) v.me.hand = v.me.hand.filter(h => h.uid !== e.uid);
         else v.foe.handCount = Math.max(0, v.foe.handCount - 1);
         this.showcase = { id: this.n++, def: e.def, warden: null, who: who(e.seat), note: describe(e, v)?.text ?? '' };
@@ -246,7 +249,13 @@ export class MatchController {
       }
       case 'keyword': { const f = findUnit(v, e.uid); if (f) f.unit.tempKeywords[e.keyword] = (f.unit.tempKeywords[e.keyword] ?? 0) + e.value; this.pop(e.uid, e.keyword, 'good'); play('heal'); break; }
       case 'daze': { const f = findUnit(v, e.uid); if (f) f.unit.dazed = true; this.pop(e.uid, 'Dazed', 'bad'); play('ward'); break; }
-      case 'death': this.dying.add(e.uid); play('death'); break;
+      case 'discard':
+        if (mine) v.me.hand = v.me.hand.filter(h => h.uid !== e.uid); else v.foe.handCount = Math.max(0, v.foe.handCount - 1);
+        side!.discard = [...side!.discard, { uid: e.uid, def: e.def }]; play('move'); break;
+      case 'lore': side!.lore = e.total; play('heal'); break;
+      case 'stir': { const f = findUnit(v, e.uid); if (f) f.unit.stirred = true; this.pop(e.uid, 'Stirred', 'good'); play('heal'); break; }
+      case 'toolLost': side!.tools = side!.tools.filter(t => t.uid !== e.uid); each(u => { u.tools = u.tools.filter(t => t.uid !== e.uid); }); play('death'); break;
+      case 'lost': case 'death': this.dying.add(e.uid); play('death'); break;
       case 'bounce': this.dying.add(e.uid); if (!mine) v.foe.handCount++; play('move'); break;
       case 'holder': v.sites[e.site].holder = e.seat; this.clash = null; break;
       case 'light': side!.light = e.total; this.orbs = [...this.orbs, { id: this.n++, site: e.site ?? null, who: who(e.seat), amount: e.amount }]; this.bump = who(e.seat); play('light'); break;

@@ -1,7 +1,8 @@
 /** Every tunable rule number. Card numbers live in cards.ts / effects.ts next to the card text. */
 export const RULES = {
   deckMin: 40,           // companion included
-  deckMax: 60,           // ours: keeps messages and storage small
+  deckMax: 120,          // technical only: keeps messages and storage small
+  keepsakes: 3,          // of any names, together
   maxCopies: 3,
   wicks: 12,
   deckSites: 3,

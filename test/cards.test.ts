@@ -11,7 +11,7 @@ describe('content', () => {
     expect(new Set(CARDS.map((c) => c.id)).size).toBe(CARDS.length);
     for (const c of CARDS) expect(!!FX[c.id], c.id).toBe(c.text !== '');
     for (const s of SITES) expect(SITE_FX[s.id], s.id).toBeDefined();
-    for (const w of WARDENS) { expect(WARDEN_FX[w.id], w.id).toBeDefined(); expect(CARDS.filter((c) => c.companionOf === w.id)).toHaveLength(1); }
+    for (const w of WARDENS) { expect(WARDEN_FX[w.id], w.id).toBeDefined(); expect(CARDS.filter((c) => c.companionOf === w.id)).toHaveLength(2); }
   });
   it('trigger words in the text match the triggers in code', () => {
     const words = { Arrive: 'arrive', 'Last Light': 'lastLight', Dawn: 'dawn', Dusk: 'dusk', Take: 'take', Hold: 'hold', Attack: 'attack', Defend: 'defend' } as const;
@@ -36,7 +36,7 @@ describe('card effects', () => {
     const t = table({ wardens: [KILN, HUSH] }), sister = put(t.s, 0, 'camp', 'anvil-sister'), dog = put(t.s, 0, 'camp', 'tollgate-twins'), foe = put(t.s, 1, 0, 'peat-ox');
     t.move(0, sister, dog).act({ type: 'pass' }).act({ type: 'pass' });
     expect([t.power(sister), t.power(dog)]).toEqual([4, 4]);
-    t.play('smoke-them-out', { targets: [cairn(0)] }).act({ type: 'pass' }).act({ type: 'pass' });
+    t.play('smoke-them-out', { targets: [cairn(0)] }).settle();
     expect([sister, dog, foe].map((u) => t.u(u).damage)).toEqual([2, 2, 2]);
     expect(t.s.players[0].hand).toHaveLength(1); // Well Fired, once
   });
@@ -75,12 +75,12 @@ describe('card effects', () => {
     expect(t.s.players[0].camp.at(-1)!.notch).toBe(true); // chorus
     const crow = table({ wardens: [HUSH, KILN] });
     crow.s.players[0].discard.push({ uid: 9001, def: 'causeway-dog' });
-    crow.play('call-them-home').pass();
+    crow.play('call-them-home', { targets: [{ kind: 'card', uid: 9001 }] }).pass();
     expect(crow.s.players[0].camp.map((u) => [u.uid, u.spent])).toEqual([[9001, true]]);
   });
   it('cairns', () => {
-    const t = table({ sites: ['whistling-arch', 'ash-pit'], wardens: [KILN, KILN] }), dog = put(t.s, 0, 'camp', 'peat-ox'), foe = put(t.s, 1, 1, 'lamp-oil-seller');
-    t.move(1, dog);
+    const t = table({ sites: ['whistling-arch', 'ash-pit'], wardens: [KILN, KILN] }), dog = put(t.s, 0, 'camp', 'peat-ox'), foe = put(t.s, 1, 1, 'reed-otter');
+    t.move(1, dog).settle();
     expect([t.place(foe), t.u(dog).damage]).toEqual([undefined, 1]);
     expect(CARD['peat-ox'].power).toBe(7);
   });

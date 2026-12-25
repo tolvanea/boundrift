@@ -4,14 +4,20 @@ export type SiteIndex = 0 | 1;
 export type Place = 'camp' | SiteIndex;
 export type Order = 'kiln' | 'moss' | 'tide' | 'hush' | 'wayfarer'; // wayfarer = neutral
 export type WickOrder = Exclude<Order, 'wayfarer'>;
-export type Keyword = 'guard' | 'lag' | 'roam' | 'eager' | 'fleeting' | 'bury' | 'charge' | 'brace' | 'wary';
-/** Keyword -> value. Plain keywords have value 1; charge, brace and wary add up. */
+export type Keyword = 'guard' | 'lag' | 'roam' | 'eager' | 'fleeting' | 'bury' | 'charge' | 'brace' | 'wary'
+  | 'omen' | 'forage' | 'snatch' | 'deft' | 'pounce' | 'singular';
+/** Keyword -> value. Plain keywords have value 1; charge, brace, wary and forage add up. */
 export type Keywords = Partial<Record<Keyword, number>>;
 export type Speed = 'plain' | 'quick' | 'instant';
 
-/** What must be picked. `rite` = a rite waiting on the stack. */
-export type TargetSpec = 'none' | 'ally' | 'enemy' | 'unit' | 'site' | 'rite';
-export type Target = { kind: 'unit'; uid: number } | { kind: 'site'; site: SiteIndex } | { kind: 'item'; id: number };
+/** What must be picked. rite = a rite waiting on the stack; tool = any tool in play; mytool = one of yours that can be fitted; fallen = a unit card in your discard. */
+export type TargetSpec = 'none' | 'ally' | 'enemy' | 'unit' | 'site' | 'rite' | 'tool' | 'mytool' | 'fallen';
+export type Target = { kind: 'unit'; uid: number } | { kind: 'site'; site: SiteIndex } | { kind: 'item'; id: number }
+  | { kind: 'tool'; uid: number } | { kind: 'card'; uid: number };
+/** Embers and glints of the card's own order. */
+export interface Fee { cost: number; marks: number }
+/** The choices for one run of an effect. */
+export interface Picks { mode?: number; targets?: Target[] }
 
 export interface CardDef {
   id: string;               // kebab-case, stable
@@ -23,9 +29,17 @@ export interface CardDef {
   power?: number;           // units; for tools the bonus given while fitted
   keywords?: Keywords;      // for tools: given to the bearer
   speed: Speed;
-  fit?: { cost: number; marks: number }; // tools that can be attached
+  fit?: Fee;                // tools that can be attached
+  stir?: Fee;               // units: pay once to stir it for good
+  echo?: Fee;               // rites: pay more to do it twice, with fresh choices
+  ebb?: Fee;                // rites: may be played from your discard for this, then it is lost
   text: string;             // rules text, WITHOUT listing plain keywords ('' if vanilla)
   target: TargetSpec;       // rites: picked while playing; units: picked when Arrive goes on the stack
+  also?: TargetSpec[];      // rites: further targets, all different
+  upTo?: boolean;           // rites: the targets are optional
+  modes?: { text: string; target: TargetSpec }[]; // rites: choose one; replaces target
+  may?: boolean;            // units: the trigger is optional
+  keepsakeOf?: string;      // warden id: only in that warden's decks, 3 keepsakes in all
   companionOf?: string;     // warden id: may be that warden's companion
   motif: Motif;
   token?: boolean;          // not collectible
@@ -67,6 +81,7 @@ export interface UnitInst {
   tempKeywords: Keywords;   // this turn only
   tools: ToolInst[];        // fitted
   spent: boolean;
+  stirred: boolean;
   dazed: boolean;           // deals no clash damage this turn
 }
 export interface SiteState {
@@ -80,27 +95,41 @@ export interface SiteState {
 /** Something waiting on the stack; the last one resolves first. */
 export interface StackItem {
   id: number; seat: Seat;
-  kind: 'rite' | 'power' | 'trigger';
+  kind: 'rite' | 'power' | 'trigger' | 'fit' | 'stir';
   def: string;              // card, warden or site id
-  source: number | null;    // uid of the card or unit
+  source: number | null;    // uid of the card, unit or tool
   trigger?: TriggerName;
   place?: Place;            // where the source stood
   targets: Target[];
   onlyAt?: SiteIndex;       // played from buried: targets must be here
+  mode?: number;
+  again?: Picks;            // echo was paid: the second run
+  ebbed?: boolean;          // played from the discard: lost afterwards
+  value?: number;           // forage
   needs?: TargetSpec;       // a trigger still waiting for its target
+  may?: boolean;            // a trigger its owner may still turn down
 }
-export type TriggerName = 'arrive' | 'lastLight' | 'dawn' | 'dusk' | 'take' | 'hold' | 'attack' | 'defend' | 'other';
+export type TriggerName = 'arrive' | 'lastLight' | 'dawn' | 'dusk' | 'take' | 'hold' | 'attack' | 'defend' | 'other'
+  | 'omen' | 'forage' | 'fade' | 'snatch' | 'deft'; // from keywords; fade = fleeting
 
 /** A decision the game waits for; `active` is the seat that must make it. */
 export type Pending =
   | { kind: 'target'; seat: Seat; item: number }                                   // pick for a trigger on the stack
-  | { kind: 'assign'; seat: Seat; site: SiteIndex; total: number };                // order the enemies for clash damage
+  | { kind: 'assign'; seat: Seat; site: SiteIndex; total: number }                 // order the enemies for clash damage
+  | { kind: 'order'; seat: Seat; items: number[] }                                 // own triggers in `arriving`: which happens first
+  | { kind: 'may'; seat: Seat; item: number }                                      // use this trigger?
+  | { kind: 'omen'; seat: Seat; card?: CardInst }                                  // top card, shown to its owner only: keep or put under the deck
+  | { kind: 'discard'; seat: Seat }                                                // choose a card to discard
+  | { kind: 'split'; seat: Seat; total: number; targets: number[] };               // divide damage, at least 1 each
 
 /** mover acts first; `passes` counts passes in a row while nothing is waiting. */
 export interface Standoff {
   site: SiteIndex; mover: Seat; focus: Seat; passes: number;
   clash: boolean;           // both sides have been here: attackers and defenders are set
   dividing: boolean;        // talking is over, damage is being divided
+  struck: boolean;          // damage is dealt; once Last Lights are done the cairn changes hands
+  acted: boolean;           // the focused player started the stack: the other one acts next
+  met: number[];            // units that have already become attackers or defenders
 }
 /** Where the turn stands. Everything but 'day' moves on by itself once nothing is waiting. */
 export type Step = 'dawn' | 'score' | 'kindle' | 'day' | 'dusk' | 'end';
@@ -110,6 +139,8 @@ export interface PlayerState {
   name: string; warden: string; wardenSpent: boolean;
   companion: CardInst | null;                      // set aside, playable; null once played
   deck: CardInst[]; hand: CardInst[]; discard: CardInst[];
+  lost: CardInst[];                                // out of the game
+  lore: number;                                    // experience, never spent by the rules themselves
   wickDeck: WickInst[]; wicks: WickInst[];
   camp: UnitInst[]; tools: ToolInst[];             // unfitted tools
   embers: number; glints: Record<WickOrder, number>;
@@ -123,6 +154,7 @@ export interface GameState {
   active: Seat;                                    // who must act now
   passes: number;                                  // passes in a row while something waits
   stack: StackItem[]; pending: Pending | null;
+  arriving: StackItem[];                           // triggers about to go on the stack
   standoff: Standoff | null; standoffs: SiteIndex[]; // running, and still to come
   assigned: [number[] | null, number[] | null];    // clash damage order chosen by each seat
   players: [PlayerState, PlayerState];
@@ -132,7 +164,7 @@ export interface GameState {
   rng: number; nextUid: number;
 }
 
-type Shared = Pick<PlayerState, 'name' | 'warden' | 'wardenSpent' | 'companion' | 'discard' | 'wicks' | 'camp' | 'tools' | 'embers' | 'glints' | 'light' | 'mulliganed' | 'played' | 'once'>
+type Shared = Pick<PlayerState, 'name' | 'warden' | 'wardenSpent' | 'companion' | 'discard' | 'lost' | 'lore' | 'wicks' | 'camp' | 'tools' | 'embers' | 'glints' | 'light' | 'mulliganed' | 'played' | 'once'>
   & { deckCount: number; wickDeckCount: number };
 /** A buried card's identity is known to its owner only. */
 export type SiteView = Omit<SiteState, 'buried'> & { buried: { seat: Seat; card: CardInst | null; turn: number } | null };
@@ -147,12 +179,17 @@ export interface PlayerView extends Omit<GameState, 'players' | 'sites' | 'rng' 
 export type Action =
   | { type: 'mulligan'; cards: number[] }                              // at most RULES.mulliganMax uids
   | { type: 'wick'; wick: number; give: 'ember' | 'glint' }            // allowed whenever you may act
-  | { type: 'play'; card: number; place?: Place; targets?: Target[]; eager?: boolean } // hand, companion or buried card
+  | { type: 'play'; card: number; place?: Place; mode?: number; targets?: Target[]; again?: Picks; eager?: boolean } // hand, companion, buried card or ebb rite; `again` pays echo
   | { type: 'bury'; card: number; site: SiteIndex; pay: WickOrder }
   | { type: 'move'; units: number[]; to: Place }
   | { type: 'power'; targets?: Target[] }
-  | { type: 'fit'; tool: number; unit: number }
-  | { type: 'choose'; target: Target | null }                          // answers pending 'target'; null only if none is legal
+  | { type: 'fit'; tool: number; unit: number }                       // from camp or from another of your units
+  | { type: 'stir'; unit: number }
+  | { type: 'choose'; target: Target | null }                          // answers pending 'target'; null turns it down, when allowed
+  | { type: 'answer'; yes: boolean }                                   // answers 'may', and 'omen' (yes = under the deck)
+  | { type: 'order'; items: number[] }                                 // answers 'order': first happens first
+  | { type: 'discard'; card: number }
+  | { type: 'split'; amounts: number[] }                               // same order as pending.targets
   | { type: 'assign'; order: number[] }                                // answers pending 'assign'
   | { type: 'pass' }                                                   // stack or standoff
   | { type: 'endTurn' }
@@ -165,11 +202,11 @@ export type GameEvent =
   | { t: 'wick'; seat: Seat; uid: number; give: 'ember' | 'glint'; order: WickOrder }
   | { t: 'draw'; seat: Seat; card: CardInst | null }                   // null when hidden from the viewer
   | { t: 'reshuffle'; seat: Seat }                                     // empty deck: discard shuffled in
-  | { t: 'play'; seat: Seat; def: string; uid: number; place?: Place; from: 'hand' | 'companion' | 'buried' }
-  | { t: 'bury'; seat: Seat; uid: number; site: SiteIndex }
+  | { t: 'play'; seat: Seat; def: string; uid: number; place?: Place; from: 'hand' | 'companion' | 'buried' | 'discard' }
+  | { t: 'bury'; seat: Seat; uid: number; site: SiteIndex }            // uid 0 when hidden from the viewer
   | { t: 'unearth'; seat: Seat; def: string; site: SiteIndex }         // buried card lost with its cairn
   | { t: 'stack'; item: StackItem }
-  | { t: 'resolve'; id: number; def: string; fizzled?: boolean }
+  | { t: 'resolve'; id: number; def: string; fizzled?: boolean; declined?: boolean }
   | { t: 'summon'; seat: Seat; unit: UnitInst; place: Place }
   | { t: 'tool'; seat: Seat; tool: ToolInst; unit: number | null }     // arrives at camp, or fitted to a unit
   | { t: 'move'; seat: Seat; uids: number[]; to: Place; recall?: boolean }
@@ -182,6 +219,12 @@ export type GameEvent =
   | { t: 'buff'; uid: number; power: number; temp?: boolean; notch?: boolean }
   | { t: 'keyword'; uid: number; keyword: Keyword; value: number }
   | { t: 'daze'; uid: number }
+  | { t: 'discard'; seat: Seat; uid: number; def: string }
+  | { t: 'omen'; seat: Seat; under: boolean }
+  | { t: 'lore'; seat: Seat; amount: number; total: number }
+  | { t: 'stir'; uid: number }
+  | { t: 'toolLost'; seat: Seat; uid: number; def: string }
+  | { t: 'lost'; uid: number; def: string; seat: Seat }                // a unit leaves the game
   | { t: 'death'; uid: number; def: string; seat: Seat; place: Place }
   | { t: 'bounce'; uid: number; def: string; seat: Seat }
   | { t: 'holder'; site: SiteIndex; seat: Seat | null }

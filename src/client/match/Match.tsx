@@ -1,12 +1,13 @@
+import type { ComponentChildren } from 'preact';
 import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'preact/hooks';
-import type { Action, Place, PlayerView, Seat, StackItem, ToolInst, UnitInst } from '../../shared/types.ts';
+import type { Action, Place, PlayerView, Seat, StackItem, Target, ToolInst, UnitInst } from '../../shared/types.ts';
 import { EMOTES, type EmoteId } from '../../shared/protocol.ts';
 import { CARD } from '../../shared/cards.ts';
 import { RULES } from '../../shared/rules.ts';
 import { SITE } from '../../shared/sites.ts';
 import { WARDEN } from '../../shared/wardens.ts';
 import { keywordOf, legalActions, powerOf, stateFromView, strikeTotal } from '../../shared/engine.ts';
-import { defaultOrder } from '../../shared/core.ts';
+import { defaultOrder, findTool } from '../../shared/core.ts';
 import { cardArt, blockArt } from '../art/compose.ts';
 import { Cairn, Moor } from '../art/Scene.tsx';
 import { sound } from '../lib/sound.ts';
@@ -15,7 +16,7 @@ import { MuteButton, Sheet } from '../ui/bits.tsx';
 import { Icon } from '../ui/Icon.tsx';
 import { RulesBody } from '../screens/Rules.tsx';
 import type { MatchController, Orb } from './controller.ts';
-import { cardOf, defName, findUnit, itemLabel, matching, promptFor, situation, targetName, viewUnits, whyNot, type Pick } from './text.ts';
+import { cardOf, defName, findUnit, finish, itemLabel, matching, missing, progress, promptFor, situation, targetName, viewUnits, whyNot, type Pick } from './text.ts';
 
 const SITES2 = [0, 1] as const;
 const PLACES = ['camp', 0, 1] as const;
@@ -28,7 +29,7 @@ export function Match({ c, onExit }: { c: MatchController; onExit: () => void })
   const [pick, setPick] = useState<Pick | null>(null);
   const [tip, setTip] = useState<Tip | null>(null);
   const [drag, setDrag] = useState<{ x: number; y: number } | null>(null);
-  const [sheet, setSheet] = useState<'log' | 'rules' | 'concede' | 'menu' | null>(null);
+  const [sheet, setSheet] = useState<'log' | 'rules' | 'concede' | 'mine' | 'theirs' | null>(null);
   const [talk, setTalk] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   useEffect(() => c.subscribe(() => redraw()), [c]);
@@ -38,6 +39,8 @@ export function Match({ c, onExit }: { c: MatchController; onExit: () => void })
   const legal = useMemo<Action[]>(() => (can ? legalActions(v) : []), [v, can]);
   const state = stateFromView(v);
   const pw = (u: UnitInst): number => powerOf(state, u, findUnit(v, u.uid)?.place ?? 'camp');
+  const q = can ? v.pending : null;
+  useEffect(() => { if (q) setTip(null); }, [q?.kind]); // a preview must not cover a question
   const choosing = can && v.pending?.kind === 'target', dividing = can && v.pending?.kind === 'assign' ? v.pending : null;
   const [order, setOrder] = useState<number[]>([]);
   useEffect(() => setOrder([]), [dividing?.site, dividing?.total, v.turn]);
@@ -45,41 +48,53 @@ export function Match({ c, onExit }: { c: MatchController; onExit: () => void })
   // A pick only makes sense while it is still legal.
   useEffect(() => { if (pick && (!can || !matching(legal, pick).length)) setPick(null); }, [legal, can]);
   const acts = choosing ? legal : pick ? matching(legal, pick) : [];
-  const okPlaces = new Set<Place>(), okUnits = new Set<number>(), okItems = new Set<number>();
+  const okPlaces = new Set<Place>(), okUnits = new Set<number>(), okItems = new Set<number>(), okCards = new Map<number, Target>();
   for (const a of acts) {
     if (a.type === 'move') { if (pick?.kind === 'units' && pick.uids.every(u => acts.some(b => b.type === 'move' && b.units[0] === u && b.to === a.to))) okPlaces.add(a.to); }
     else if (a.type === 'play' && a.place !== undefined) okPlaces.add(a.place);
     else if (a.type === 'bury') okPlaces.add(a.site);
     else if (a.type === 'fit') okUnits.add(a.unit);
     else {
-      const t = a.type === 'choose' ? a.target : a.type === 'play' || a.type === 'power' ? a.targets?.[0] : undefined;
-      if (t?.kind === 'site') okPlaces.add(t.site); else if (t?.kind === 'unit') okUnits.add(t.uid); else if (t?.kind === 'item') okItems.add(t.id);
+      for (const t of a.type === 'choose' ? (a.target ? [a.target] : []) : pick ? missing(a, pick) : []) {
+        if (t.kind === 'site') okPlaces.add(t.site); else if (t.kind === 'unit') okUnits.add(t.uid); else if (t.kind === 'item') okItems.add(t.id); else okCards.set(t.uid, t);
+      }
     }
   }
+  const step = pick ? progress(legal, pick) : null;
   if (dividing) for (const u of viewUnits(v, v.seat === 0 ? 1 : 0, dividing.site)) if (!order.includes(u.uid)) okUnits.add(u.uid);
-  const instant = !choosing && acts.length === 1 && acts[0].type === 'play' && !acts[0].targets && acts[0].place === undefined ? acts[0] : null;
+  const instant = step?.ready ?? null; // everything needed is picked
 
   const act = (a: Action) => { setPick(null); setTip(null); c.act(a); };
+  /** Sends a finished rite, or moves on to the echo's second run. */
+  const proceed = (a: Action, p: Pick) => { const next = finish(a, p); if ('type' in next) act(next); else setPick(next); };
+  const take = (p: Pick) => { const s = progress(legal, p); if (s.ready && !s.more) proceed(s.ready, p); else setPick(p); };
   const refuse = (text: string) => { sound('no'); c.say(text); };
   const start = (p: Pick): boolean => {
     if (c.busy || c.pending) return false;
     if (c.status !== 'online') { refuse('Not connected. Trying to reconnect…'); return false; }
     if (!matching(legal, p).length) {
-      const only = p.kind === 'card' && !p.eager && !p.bury ? [{ ...p, eager: true }, { ...p, bury: true }].find(x => matching(legal, x).length) : undefined;
+      const only = p.kind === 'card' && !p.eager && !p.bury ? [{ ...p, eager: true }, { ...p, bury: true }, { ...p, echo: true }].find(x => matching(legal, x).length) : undefined;
       if (!only) { refuse(whyNot(v, p)); return false; }
       p = only;
     }
     setPick(p); setTip(null); return true;
   };
-  type At = { place?: Place; uid?: number; item?: number };
+  type At = { place?: Place; uid?: number; item?: number; card?: number };
   /** The player pointed at a place, unit or stack item while something is wanted. */
   const choose = (p: Pick | null, at: At) => {
     const place = at.place ?? (at.uid !== undefined ? findUnit(v, at.uid)?.place : undefined);
-    const hits = (t: { kind: string; uid?: number; site?: number; id?: number } | null | undefined) => !!t && (t.kind === 'unit' ? t.uid === at.uid : t.kind === 'site' ? t.site === place : t.id === at.item);
+    const hits = (t: { kind: string; uid?: number; site?: number; id?: number } | null | undefined) => !!t && (t.kind === 'unit' ? t.uid === at.uid : t.kind === 'site' ? t.site === place : t.kind === 'item' ? t.id === at.item : t.uid === at.card);
     if (choosing) { const a = legal.find(x => x.type === 'choose' && hits(x.target)); return a ? act(a) : refuse('That cannot be chosen.'); }
     if (!p) return;
     if (p.kind === 'units') return place !== undefined && okPlaces.has(place) ? act({ type: 'move', units: p.uids, to: place }) : refuse(place !== p.from && place !== 'camp' && p.from !== 'camp' ? 'Only units with roam move from cairn to cairn.' : 'Choose another place.');
-    const a = matching(legal, p).find(x => (x.type === 'play' ? (x.targets ? hits(x.targets[0]) : x.place === undefined || x.place === place) : x.type === 'power' ? !x.targets || hits(x.targets[0]) : x.type === 'fit' ? x.unit === at.uid : x.type === 'bury' && x.site === place));
+    if (p.kind === 'card' && !p.bury && CARD[cardOf(v, p.uid) ?? '']?.type === 'rite') {
+      const s = progress(legal, p);
+      if (s.modes.length) return refuse('First choose what it does.');
+      if (s.ready && !s.more) return proceed(s.ready, p);
+      const t = matching(legal, p).flatMap(x => missing(x, p)).find(hits);
+      return t ? take({ ...p, got: [...(p.got ?? []), t] }) : refuse(promptFor(v, p));
+    }
+    const a = matching(legal, p).find(x => (x.type === 'play' ? (x.place === undefined || x.place === place) : x.type === 'power' ? !x.targets || hits(x.targets[0]) : x.type === 'fit' ? x.unit === at.uid : x.type === 'bury' && x.site === place));
     return a ? act(a) : refuse(promptFor(v, p));
   };
   const say = situation(v);
@@ -159,7 +174,8 @@ export function Match({ c, onExit }: { c: MatchController; onExit: () => void })
   }, []);
 
   // ---------------------------------------------------------------- keyboard
-  useEffect(() => {
+  useLayoutEffect(() => {
+    // before paint, so a fast key press never sees the previous selection
     const key = (e: KeyboardEvent) => {
       if (e.ctrlKey || e.metaKey || e.altKey || sheet || document.querySelector('[role=dialog]') || (e.target as Element).matches?.('input,textarea')) return;
       const n = Number(e.key);
@@ -168,7 +184,7 @@ export function Match({ c, onExit }: { c: MatchController; onExit: () => void })
       else if (n >= 1 && n <= 9) { const h = v.me.hand[n - 1]; if (h) { if (pick?.kind === 'card' && pick.uid === h.uid) setPick(null); else start({ kind: 'card', uid: h.uid }); } }
       else if ('qwe'.includes(e.key.toLowerCase()) && e.key.length === 1) { if (pick || choosing) choose(pick, { place: PLACES['qwe'.indexOf(e.key.toLowerCase())] }); }
       else if (e.key === 'p') power();
-      else if (e.key === 'Enter' && instant && !(e.target as Element).closest?.('button')) act(instant);
+      else if (e.key === 'Enter' && instant && pick && (!(e.target as Element).closest?.('button') || (e.target as Element).closest('.unit.picked'))) { e.preventDefault(); proceed(instant, pick); }
     };
     addEventListener('keydown', key);
     return () => removeEventListener('keydown', key);
@@ -176,7 +192,9 @@ export function Match({ c, onExit }: { c: MatchController; onExit: () => void })
 
   useFlip(root, `${PLACES.map(p => ([0, 1] as const).map(s => viewUnits(v, s, p).map(u => u.uid).join()).join('/')).join('|')}#${v.me.hand.map(h => h.uid).join()}`);
 
+  const isGot = (uid: number) => pick?.kind === 'card' && !!pick.got?.some(t => t.kind === 'unit' && t.uid === uid);
   const clickUnit = (u: UnitInst, e: MouseEvent) => {
+    if (pick?.kind === 'card' && isGot(u.uid)) return setPick({ ...pick, got: pick.got!.filter(t => t.kind !== 'unit' || t.uid !== u.uid) });
     if (dividing) { if (!okUnits.has(u.uid)) return refuse('Choose the enemies in the order they should take damage.'); const o = [...order, u.uid]; return o.length === viewUnits(v, u.owner, dividing.site).length ? act({ type: 'assign', order: o }) : setOrder(o); }
     if (choosing) return choose(null, { uid: u.uid });
     const place = findUnit(v, u.uid)!.place, movable = legal.some(a => a.type === 'move' && a.units[0] === u.uid);
@@ -185,7 +203,7 @@ export function Match({ c, onExit }: { c: MatchController; onExit: () => void })
       return setPick(uids.length ? { ...pick, uids } : null);
     }
     if (pick) return choose(pick, { uid: u.uid });
-    if (u.owner === v.seat && movable) return void start({ kind: 'units', uids: [u.uid], from: place });
+    if (u.owner === v.seat && (movable || legal.some(a => a.type === 'stir' && a.unit === u.uid))) return void start({ kind: 'units', uids: [u.uid], from: place });
     if (u.owner === v.seat && can) c.say(whyNot(v, { kind: 'units', uids: [u.uid], from: place }));
     tipFrom(e.currentTarget as Element, true);
   };
@@ -206,13 +224,19 @@ export function Match({ c, onExit }: { c: MatchController; onExit: () => void })
   const turn = v.phase !== 'day' ? 'none' : v.active === v.seat ? 'me' : 'foe';
   const canEager = pick?.kind === 'card' && !pick.eager && matching(legal, { kind: 'card', uid: pick.uid, eager: true }).length > 0;
   const canBury = pick?.kind === 'card' && !pick.bury && matching(legal, { kind: 'card', uid: pick.uid, bury: true }).length > 0;
-  const hand = [...(v.me.companion ? [{ ...v.me.companion, own: true }] : []), ...v.me.hand.map(h => ({ ...h, own: false }))];
+  const canEcho = pick?.kind === 'card' && !pick.echo && !pick.bury && pick.mode === undefined && !pick.got?.length && matching(legal, { kind: 'card', uid: pick.uid, echo: true }).length > 0;
+  const stir = pick?.kind === 'units' && pick.uids.length === 1 ? legal.find(a => a.type === 'stir' && a.unit === pick.uids[0]) : undefined;
+  const turnDown = choosing ? legal.find(a => a.type === 'choose' && !a.target) : undefined;
+  // rites with ebb show up beside the hand while they can be played from the discard
+  const ebbing = v.me.discard.filter(d => CARD[d.def]?.ebb && legal.some(a => a.type === 'play' && a.card === d.uid));
+  const hand = [...(v.me.companion ? [{ ...v.me.companion, own: true, tag: 'Companion' }] : []), ...v.me.hand.map(h => ({ ...h, own: false, tag: '' })), ...ebbing.map(d => ({ ...d, own: false, tag: 'Ebb' }))];
+  const toolPick = (uid: number) => { if (pick?.kind === 'tool' && pick.uid === uid) setPick(null); else start({ kind: 'tool', uid }); };
   const line = (seat: Seat, place: Place) => {
     const units = viewUnits(v, seat, place), mine = seat === v.seat, tools = place === 'camp' ? (mine ? v.me : v.foe).tools : [];
     return (
       <div class={`line ${mine ? 'me' : 'foe'}`} data-n={units.length + tools.length}>
-        {units.map(u => <Unit key={u.uid} u={u} c={c} power={pw(u)} keys={(['guard', 'lag', 'roam', 'charge', 'brace', 'wary'] as const).filter(k => keywordOf(state, u, place, k))} place={place} mine={mine}
-          picked={pick?.kind === 'units' && pick.uids.includes(u.uid)} rank={order.indexOf(u.uid) + 1} ok={okUnits.has(u.uid)} movable={!pick && mine && legal.some(a => a.type === 'move' && a.units[0] === u.uid)} onClick={e => { e.stopPropagation(); clickUnit(u, e); }} />)}
+        {units.map(u => <Unit key={u.uid} u={u} c={c} power={pw(u)} keys={(['guard', 'lag', 'roam', 'charge', 'brace', 'wary', 'forage'] as const).filter(k => keywordOf(state, u, place, k))} place={place} mine={mine}
+          picked={(pick?.kind === 'units' && pick.uids.includes(u.uid)) || isGot(u.uid)} rank={order.indexOf(u.uid) + 1} ok={okUnits.has(u.uid)} onTool={mine && !pick && !q ? toolPick : undefined} movable={!pick && mine && legal.some(a => a.type === 'move' && a.units[0] === u.uid)} onClick={e => { e.stopPropagation(); clickUnit(u, e); }} />)}
         {tools.map(t => <button key={t.uid} class={`tool-chip o-${CARD[t.def].order} ${t.spent ? 'spent' : ''} ${pick?.kind === 'tool' && pick.uid === t.uid ? 'picked' : ''}`} data-tip={`def:${t.def}`} data-drag={mine ? `tool:${t.uid}` : undefined} aria-label={`${defName(t.def)}, tool`} onClick={e => { e.stopPropagation(); if (mine) clickTool(t, e); else tipFrom(e.currentTarget, true); }}>
           <img src={cardArt(t.def, CARD[t.def].motif, CARD[t.def].order)} alt="" draggable={false} /><span>{defName(t.def)}</span></button>)}
         {!units.length && !tools.length && <span class="empty">{mine && okPlaces.has(place) ? 'Here' : ''}</span>}
@@ -235,6 +259,8 @@ export function Match({ c, onExit }: { c: MatchController; onExit: () => void })
           <Wicks p={v.foe} />
           <span class="chip" title="Cards in hand"><Icon name="cards" />{v.foe.handCount}</span>
           <span class="chip" title="Cards left in deck"><Icon name="deck" />{v.foe.deckCount}</span>
+          <button class="chip" title="Their discard" aria-label={`Their discard, ${v.foe.discard.length} cards`} onClick={() => setSheet('theirs')}><Icon name="skull" />{v.foe.discard.length}</button>
+          {v.foe.lore > 0 && <span class="chip" title="Lore"><Icon name="forage" />{v.foe.lore}</span>}
         </div>
         <LightTrack who="foe" n={v.foe.light} name={v.foe.name} bump={c.bump === 'foe'} />
         <div class="round"><b>Turn {Math.max(1, v.turn)}</b><small>{v.turnSeat === v.seat ? 'Yours' : 'Theirs'}</small></div>
@@ -288,6 +314,8 @@ export function Match({ c, onExit }: { c: MatchController; onExit: () => void })
           <div class="tally">
             <Wicks p={v.me} onUse={can && !v.pending ? (wick, give) => act({ type: 'wick', wick, give }) : undefined} />
             <span class="chip" title="Cards left in your deck"><Icon name="deck" />{v.me.deckCount}</span>
+            <button class="chip" title="Your discard" aria-label={`Your discard, ${v.me.discard.length} cards`} onClick={() => setSheet('mine')}><Icon name="skull" />{v.me.discard.length}</button>
+            {v.me.lore > 0 && <span class="chip" title="Lore"><Icon name="forage" />{v.me.lore}</span>}
             <button class="icon-btn" aria-label="Say something" aria-expanded={talk} onClick={() => setTalk(!talk)}><Icon name="talk" /></button>
           </div>
           {talk && <div class="talk">{(Object.keys(EMOTES) as EmoteId[]).map(id => <button key={id} onClick={() => { c.conn.emote(id); setTalk(false); }}>{EMOTES[id]}</button>)}</div>}
@@ -297,9 +325,9 @@ export function Match({ c, onExit }: { c: MatchController; onExit: () => void })
             const def = CARD[h.def];
             if (!def) return null;
             const playable = legal.some(a => (a.type === 'play' || a.type === 'bury') && a.card === h.uid), picked = pick?.kind === 'card' && pick.uid === h.uid, key = i - (v.me.companion ? 1 : 0);
-            return <button key={h.uid} class={`hand-card ${h.own ? 'companion' : ''} ${playable ? 'playable' : ''} ${picked ? 'picked' : ''} ${picked && drag ? 'lifted' : ''}`} style={{ '--i': i }} data-flip={`h${h.uid}`} data-drag={`card:${h.uid}`} data-tip={`hand:${h.uid}`}
-              aria-pressed={picked} aria-label={`${h.own ? 'Companion: ' : ''}${def.name}, cost ${def.cost}${def.type === 'unit' ? `, ${def.power} power` : `, ${def.type}`}. ${def.text}`} onClick={e => clickCard(h.uid, e)}>
-              <CardFace def={def} dim={turn === 'me' && !c.busy && !playable} />{h.own ? <kbd>Companion</kbd> : key < 9 && <kbd>{key + 1}</kbd>}
+            return <button key={h.uid} class={`hand-card ${h.own ? 'companion' : ''} ${h.tag === 'Ebb' ? 'ebb' : ''} ${playable ? 'playable' : ''} ${picked ? 'picked' : ''} ${picked && drag ? 'lifted' : ''}`} style={{ '--i': i }} data-flip={`h${h.uid}`} data-drag={`card:${h.uid}`} data-tip={`hand:${h.uid}`}
+              aria-pressed={picked} aria-label={`${h.tag ? h.tag + ': ' : ''}${def.name}, cost ${def.cost}${def.type === 'unit' ? `, ${def.power} power` : `, ${def.type}`}. ${def.text}`} onClick={e => clickCard(h.uid, e)}>
+              <CardFace def={def} dim={turn === 'me' && !c.busy && !playable} />{h.tag ? <kbd>{h.tag}</kbd> : key < 9 && <kbd>{key + 1}</kbd>}
             </button>;
           })}
           {!hand.length && v.phase === 'day' && <span class="empty">Your hand is empty. You draw {RULES.drawPerTurn} each turn.</span>}
@@ -309,20 +337,25 @@ export function Match({ c, onExit }: { c: MatchController; onExit: () => void })
           <button class={`btn power o-${myPower.orders[0]} ${v.me.wardenSpent ? 'spent' : ''} ${pick?.kind === 'power' ? 'on' : ''}`} data-tip={`warden:${v.me.warden}`} aria-disabled={!legal.some(a => a.type === 'power')} onClick={power}>
             <span>{myPower.power.name}</span><span class="mini-cost"><Icon name="ember" />{myPower.power.cost}</span></button>
           <button class={`btn pass ${can && legal.length === 1 ? 'ends' : ''}`} aria-disabled={!can || !!v.pending} onClick={pass}><span>{say.pass || 'Wait'}</span></button>
-          {(item || dividing) && <div class="prompt" role="status"><span><b>{item ? defName(item.def) : `Divide ${dividing!.total} damage`}</b><em>{item ? 'Choose a target on the board.' : 'Click enemies in the order they take it. Guard first, lag last.'}</em>
+          {(item || dividing) && <div class="prompt" role="status"><span><b>{item ? defName(item.def) : `Divide ${dividing!.total} damage`}</b><em>{item ? (okCards.size ? 'Choose a card.' : 'Choose a target on the board.') : 'Click enemies in the order they take it. Guard first, lag last.'}</em>
             {item && <span class="prompt-text"><RulesText text={CARD[item.def]?.text ?? ''} /></span>}</span>
+            {turnDown && <button class="btn small" onClick={() => act(turnDown)}>No, thanks</button>}
             {dividing && <button class="btn small go" onClick={() => act({ type: 'assign', order: defaultOrder(state, foeSeat, dividing.site) })}>Weakest first</button>}</div>}
           {pick && !item && !dividing && <div class="prompt" role="status">
             <span><b>{pick.kind === 'power' ? myPower.power.name : pick.kind === 'units' && pick.uids.length > 1 ? `${pick.uids.length} units` : pickedDef?.name}</b><em>{promptFor(v, pick)}</em>
               {pick.kind !== 'units' && <span class="prompt-text"><RulesText text={pick.kind === 'power' ? myPower.power.text : pickedDef?.text ?? ''} /></span>}</span>
             <span class="prompt-row">
-              {instant && <button class="btn small go" onClick={() => act(instant)}>Play</button>}
+              {step?.modes.map(m => <button key={m} class="btn small go" onClick={() => take({ ...pick, mode: m } as Pick)}>{pickedDef?.modes?.[m].text}</button>)}
+              {instant && <button class="btn small go" onClick={() => proceed(instant, pick)}>{pick.kind === 'card' && pick.echo && !pick.first ? 'Next' : 'Play'}</button>}
+              {stir && <button class="btn small go" title="Pay once; it stays stirred" onClick={() => act(stir)}>Stir</button>}
+              {canEcho && <button class="btn small" title="Pay more to do it twice" onClick={() => setPick({ kind: 'card', uid: pick.uid, echo: true })}>Echo</button>}
               {canEager && <button class="btn small" title="Pay 1 ember and 1 glint more to arrive ready" onClick={() => setPick({ kind: 'card', uid: pick.uid, eager: true })}>Eager</button>}
               {canBury && <button class="btn small" title="Pay 1 glint to put it face down" onClick={() => setPick({ kind: 'card', uid: pick.uid, bury: true })}>Bury</button>}
               <button class="btn small" onClick={() => setPick(null)}>Cancel</button></span></div>}
         </div>
       </footer>
 
+      {(q || okCards.size > 0) && <Ask key={JSON.stringify(q)} v={v} act={act} cards={[...okCards.values()]} onPick={uid => choose(pick, { card: uid })} />}
       {drag && pickedDef && <div class="ghost" style={{ transform: `translate(${drag.x}px, ${drag.y}px)` }}><img src={cardArt(pickedDef.id, pickedDef.motif, pickedDef.order)} alt="" /></div>}
       {c.orbs.map(o => <Orb key={o.id} o={o} />)}
       {c.showcase && c.showcase.who === 'foe' && <div class="showcase" key={c.showcase.id}>
@@ -337,6 +370,7 @@ export function Match({ c, onExit }: { c: MatchController; onExit: () => void })
       {over && !(c.endedCode === 'replaced') && <GameOver c={c} onExit={onExit} />}
       {c.ended && (!over || c.endedCode === 'replaced') && <Sheet title="Game closed" onClose={onExit}><p>{c.ended}</p><button class="btn go" onClick={onExit}>Back to the start</button></Sheet>}
       {sheet === 'log' && <Sheet title="What happened" onClose={() => setSheet(null)}><Log c={c} /></Sheet>}
+      {(sheet === 'mine' || sheet === 'theirs') && <Sheet title={sheet === 'mine' ? 'Your discard' : `${v.foe.name}'s discard`} onClose={() => setSheet(null)} wide><Pile v={v} side={sheet === 'mine' ? v.me : v.foe} /></Sheet>}
       {sheet === 'rules' && <Sheet title="How to play" onClose={() => setSheet(null)} wide><RulesBody /></Sheet>}
       {sheet === 'concede' && <Sheet title={over ? 'Leave the table?' : 'Concede this game?'} onClose={() => setSheet(null)}>
         <p>{over ? 'The game is finished.' : `${v.foe.name} will win. This cannot be undone.`}</p>
@@ -345,7 +379,7 @@ export function Match({ c, onExit }: { c: MatchController; onExit: () => void })
   );
 }
 
-function Unit({ u, c, power, keys, place, mine, picked, rank, ok, movable, onClick }: { u: UnitInst; c: MatchController; power: number; keys: string[]; place: Place; mine: boolean; picked: boolean; rank: number; ok: boolean; movable: boolean; onClick: (e: MouseEvent) => void }) {
+function Unit({ u, c, power, keys, place, mine, picked, rank, ok, movable, onClick, onTool }: { u: UnitInst; c: MatchController; power: number; keys: string[]; place: Place; mine: boolean; picked: boolean; rank: number; ok: boolean; movable: boolean; onClick: (e: MouseEvent) => void; onTool?: (uid: number) => void }) {
   const def = CARD[u.def];
   if (!def) return null;
   const pops = c.pops.filter(p => p.uid === u.uid).slice(-3);
@@ -356,7 +390,7 @@ function Unit({ u, c, power, keys, place, mine, picked, rank, ok, movable, onCli
       <span class="unit-in">
         <img src={cardArt(def.id, def.motif, def.order)} alt="" draggable={false} />
         <span class="unit-keys">{keys.map(k => <i key={k} class="uk"><Icon name={k} /></i>)}</span>
-        <span class="unit-flags">{u.notch && <i class="notch" title="Notched">+1</i>}{u.tools.map(t => <i key={t.uid} title={defName(t.def)}><Icon name="fit" /></i>)}{u.dazed && <i class="dazed" title="Dazed">z</i>}</span>
+        <span class="unit-flags">{u.notch && <i class="notch" title="Notched">+1</i>}{u.stirred && <i class="notch" title="Stirred"><Icon name="stir" /></i>}{u.tools.map(t => <i key={t.uid} class={onTool ? 'mine' : ''} title={onTool ? `${defName(t.def)}: click to move it to another unit` : defName(t.def)} onClick={onTool && (e => { e.stopPropagation(); onTool(t.uid); })}><Icon name="fit" /></i>)}{u.dazed && <i class="dazed" title="Dazed">z</i>}</span>
         {rank > 0 && <i class="rank">{rank}</i>}
         <span class="unit-name">{def.name}</span>
         <span class="unit-stats"><b class={`stat stat-power ${power > def.power! ? 'up' : power < def.power! ? 'down' : ''}`}>{power}</b>{u.damage > 0 && <b class="stat stat-hurt">−{u.damage}</b>}</span>
@@ -365,10 +399,42 @@ function Unit({ u, c, power, keys, place, mine, picked, rank, ok, movable, onCli
     </button>
   );
 }
+/** Everything the game asks that is not a click on the board. Sits over the table so the board stays readable. */
+function Ask({ v, act, cards, onPick }: { v: PlayerView; act: (a: Action) => void; cards: Target[]; onPick: (uid: number) => void }) {
+  const q = v.pending, [list, setList] = useState<number[]>([]), [parts, setParts] = useState<number[]>(() => (q?.kind === 'split' ? q.targets.map((_, i) => (i ? 1 : q.total - q.targets.length + 1)) : []));
+  const face = (uid: number, def: string, note: string, onClick: () => void) => <button key={uid} class="ask-card" onClick={onClick}><CardFace def={CARD[def]} size="list" />{note && <small>{note}</small>}</button>;
+  const box = (title: string, note: string, body: ComponentChildren) => <div class="ask" role="dialog" aria-label={title}><h3>{title}</h3>{note && <p>{note}</p>}{body}</div>;
+  const mine = q && q.seat === v.seat ? q : null;
+  if (mine?.kind === 'omen') return box('Top of your deck', 'Only you see it.', <><div class="ask-cards">{mine.card && CARD[mine.card.def] && <div class="ask-card"><CardFace def={CARD[mine.card.def]} size="list" /></div>}</div>
+    <div class="row"><button class="btn go" onClick={() => act({ type: 'answer', yes: false })}>Keep it on top</button><button class="btn" onClick={() => act({ type: 'answer', yes: true })}>Put it at the bottom</button></div></>);
+  if (mine?.kind === 'discard') return box('Discard a card', 'Choose one from your hand.', <div class="ask-cards">{v.me.hand.map(h => face(h.uid, h.def, '', () => act({ type: 'discard', card: h.uid })))}</div>);
+  if (mine?.kind === 'may') { const i = v.stack.find(x => x.id === mine.item); return box(i ? defName(i.def) : 'Use it?', CARD[i?.def ?? '']?.text ?? '', <div class="row"><button class="btn go" onClick={() => act({ type: 'answer', yes: true })}>Yes</button><button class="btn" onClick={() => act({ type: 'answer', yes: false })}>No</button></div>); }
+  if (mine?.kind === 'order') {
+    const add = (id: number) => { const l = [...list, id]; if (l.length === mine.items.length - 1) act({ type: 'order', items: [...l, ...mine.items.filter(x => !l.includes(x))] }); else setList(l); };
+    return box('What happens first?', 'These happen at the same time. Click them in the order you want.', <><ol class="ask-list">{mine.items.map(id => { const i = v.arriving.find(x => x.id === id)!, k = list.indexOf(id); return <li key={id}><button class="btn" disabled={k >= 0} onClick={() => add(id)}>{k >= 0 && <b>{k + 1}. </b>}{defName(i.def)} · {itemLabel(i)}</button></li>; })}</ol>
+      <div class="row"><button class="btn small" onClick={() => act({ type: 'order', items: mine.items })}>Any order</button></div></>);
+  }
+  if (mine?.kind === 'split') {
+    const left = mine.total - parts.reduce((a, b) => a + b, 0), change = (k: number, d: number) => setParts(parts.map((n, i) => (i === k ? n + d : n)));
+    return box(`Divide ${mine.total} damage`, left ? `${left} left to give.` : 'At least 1 each.', <><ol class="ask-list">{mine.targets.map((uid, k) => <li key={uid}><span>{targetName(v, { kind: 'unit', uid })}</span><button class="step" aria-label="Less" disabled={parts[k] <= 1} onClick={() => change(k, -1)}>−</button><b>{parts[k]}</b><button class="step" aria-label="More" disabled={left <= 0} onClick={() => change(k, 1)}>+</button></li>)}</ol>
+      <div class="row"><button class="btn go" disabled={left !== 0} onClick={() => act({ type: 'split', amounts: parts })}>Deal it</button></div></>);
+  }
+  if (!cards.length) return null;
+  const s = stateFromView(v);
+  return box(cards[0].kind === 'tool' ? 'Choose a tool' : 'Choose from your discard', '', <div class="ask-cards">{cards.map(t => {
+    if (t.kind === 'tool') { const f = findTool(s, t.uid); return f && face(t.uid, f.tool.def, `${f.seat === v.seat ? 'Yours' : 'Theirs'}, ${f.unit ? `on ${defName(f.unit.def)}` : 'at camp'}`, () => onPick(t.uid)); }
+    const c = t.kind === 'card' ? v.me.discard.find(x => x.uid === t.uid) : undefined;
+    return c && face(c.uid, c.def, '', () => onPick(c.uid));
+  })}</div>);
+}
+function Pile({ v, side }: { v: PlayerView; side: Pick2 }) {
+  const show = (l: { uid: number; def: string }[]) => <div class="ask-cards">{l.slice().reverse().map(c => CARD[c.def] && <div class="ask-card" key={c.uid}><CardFace def={CARD[c.def]} size="list" /></div>)}</div>;
+  return <>{side.discard.length ? show(side.discard) : <p>Nothing yet.</p>}{side === v.me && side.discard.some(c => CARD[c.def]?.ebb) && <p class="soft">Rites with ebb appear beside your hand when you can play them from here.</p>}{side.lost.length > 0 && <><h3>Lost for good</h3>{show(side.lost)}</>}</>;
+}
 function Item({ i, v, top, ok, onClick }: { i: StackItem; v: PlayerView; top: boolean; ok: boolean; onClick: (e: MouseEvent) => void }) {
   const card = CARD[i.def], w = WARDEN[i.def], s = SITE[i.def], src = card ? cardArt(card.id, card.motif, card.order) : w ? blockArt(w.id, w.motif, w.orders[0]) : s ? blockArt(s.id, s.motif, 'wayfarer') : '';
   return <li class={`item ${i.seat === v.seat ? 'me' : 'foe'} ${top ? 'top' : ''} ${ok ? 'ok' : ''}`} data-tip={card ? `def:${i.def}` : w ? `warden:${i.def}` : undefined} onClick={onClick}>
-    <img src={src} alt="" /><span><b>{defName(i.def)}</b><small>{itemLabel(i)}{i.targets[0] ? ` → ${targetName(v, i.targets[0])}` : ''}{top ? ' · next' : ''}</small></span></li>;
+    <img src={src} alt="" /><span><b>{defName(i.def)}</b><small>{itemLabel(i)}{[...i.targets, ...(i.again?.targets ?? [])].length ? ` → ${[...i.targets, ...(i.again?.targets ?? [])].map(t => targetName(v, t)).join(', ')}` : ''}{i.mode !== undefined && card?.modes ? ` · ${card.modes[i.mode].text}` : ''}{top ? ' · next' : ''}</small></span></li>;
 }
 /** Wicks in play: lit ones are ready. Cards pay by themselves; clicking makes an ember by hand, right-click a glint. */
 function Wicks({ p, onUse }: { p: Pick2; onUse?: (uid: number, give: 'ember' | 'glint') => void }) {

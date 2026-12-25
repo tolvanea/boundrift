@@ -40,7 +40,9 @@ export function Decks() {
   const plus = (c: CardDef) => {
     if (locked) return tell('Starter decks stay as they are. Copy it to make changes.');
     if (!legal.includes(c.order)) return tell(`${WARDEN[deck.warden].name} uses ${ORDER_NAME[legal[0]]}, ${ORDER_NAME[legal[1]]} and Wayfarer cards.`);
-    if (c.companionOf && c.companionOf !== deck.warden) return tell(`${c.name} follows ${WARDEN[c.companionOf].name}.`);
+    if (c.keepsakeOf && c.keepsakeOf !== deck.warden) return tell(`${c.name} belongs to ${WARDEN[c.keepsakeOf].name}.`);
+    if (c.keepsakeOf && deck.cards.filter(x => CARD[x].keepsakeOf).length >= RULES.keepsakes) return tell(`At most ${RULES.keepsakes} keepsakes in a deck.`);
+    if (c.keywords?.singular && count.get(c.id)) return tell(`${c.name} is singular: one copy only.`);
     if ((count.get(c.id) ?? 0) + (c.id === deck.companion ? 1 : 0) >= RULES.maxCopies) return tell(`At most ${RULES.maxCopies} copies of each card.`);
     if (size >= RULES.deckMax) return tell(`The deck is full (${RULES.deckMax} cards).`);
     edit({ cards: [...deck.cards, c.id] });
@@ -63,7 +65,7 @@ export function Decks() {
             const n = count.get(c.id) ?? 0;
             return <div class={`pool ${n ? 'has' : ''} ${legal.includes(c.order) ? '' : 'off'}`} key={c.id}>
               <button class="pool-card" aria-label={`Add ${c.name}`} onClick={() => plus(c)} onContextMenu={e => { e.preventDefault(); setLook(c); }}><CardFace def={c} size="list" /></button>
-              <div class="pool-foot"><button class="step" aria-label={`Remove one ${c.name}`} disabled={!n} onClick={() => minus(c.id)}>−</button><span>{n} of {RULES.maxCopies}</span><button class="step" aria-label={`Add one ${c.name}`} onClick={() => plus(c)}>+</button><button class="step look" aria-label={`Read ${c.name}`} onClick={() => setLook(c)}><Icon name="book" /></button></div></div>;
+              <div class="pool-foot"><button class="step" aria-label={`Remove one ${c.name}`} disabled={!n} onClick={() => minus(c.id)}>−</button><span>{n} of {c.keywords?.singular ? 1 : RULES.maxCopies}</span><button class="step" aria-label={`Add one ${c.name}`} onClick={() => plus(c)}>+</button><button class="step look" aria-label={`Read ${c.name}`} onClick={() => setLook(c)}><Icon name="book" /></button></div></div>;
           })}{!list.length && <p class="soft">No card matches these filters.</p>}</div>
         </section>
         <aside class="panel deck-side">
@@ -71,7 +73,7 @@ export function Decks() {
           <div class="row tight"><button class="btn small" onClick={copy}>{locked ? 'Copy to edit' : 'Copy'}</button><button class="btn small" onClick={() => add({ name: 'New deck', warden: deck.warden, companion: deck.companion, cards: [] })}>New</button><button class="btn small" onClick={() => setSheet('import')}>Import</button><button class="btn small" onClick={() => setSheet('export')}>Export</button>{!locked && <button class="btn small danger" onClick={() => setSheet('delete')}>Delete</button>}</div>
           {!locked && <label class="field"><span>Name</span><input value={deck.name} maxLength={RULES.maxDeckName} onInput={e => edit({ name: e.currentTarget.value })} /></label>}
           <button class={`warden-pick o-${WARDEN[deck.warden].orders[0]}`} onClick={() => setSheet('warden')}><Portrait warden={deck.warden} /><span><b>{WARDEN[deck.warden].name}</b><small>{locked ? 'Read about this warden' : 'Change warden'}</small></span></button>
-          <button class="extra" onClick={() => setLook(CARD[deck.companion])}><small>Companion</small><b>{CARD[deck.companion].name}</b></button>
+          <div class="extra sites"><small>Companion</small>{CARDS.filter(x => x.companionOf === deck.warden && (!locked || x.id === deck.companion)).map(x => <button key={x.id} class={`site-chip ${x.id === deck.companion ? 'on' : ''}`} aria-pressed={x.id === deck.companion} title={x.text} onClick={() => { if (locked || x.id === deck.companion) return setLook(x); if ((count.get(x.id) ?? 0) >= RULES.maxCopies) return tell(`Take one ${x.name} out of the deck first.`); edit({ companion: x.id }); tell(x.text || x.name); }}>{x.name}</button>)}</div>
           <div class="extra"><small>Wicks</small>{WARDEN[deck.warden].orders.map((o, k) => <span key={o} class={`o-${o} wick-count`}><i class={`mark o-${o}`} />{ORDER_NAME[o]} {deck.wicks[o] ?? 0}{!locked && <button class="step" aria-label={`One more ${o} wick`} disabled={(deck.wicks[o] ?? 0) >= RULES.wicks} onClick={() => { const n = (deck.wicks[o] ?? 0) + 1, b = WARDEN[deck.warden].orders[1 - k]; edit({ wicks: { [o]: n, [b]: RULES.wicks - n } }); }}>+</button>}</span>)}</div>
           <div class="extra sites"><small>Cairns: {deck.sites.length} of {RULES.deckSites}</small>{SITES.filter(x => !locked || deck.sites.includes(x.id)).map(x => { const on = deck.sites.includes(x.id); return <button key={x.id} class={`site-chip ${on ? 'on' : ''}`} aria-pressed={on} title={x.text} onClick={() => { if (locked) return tell(x.text); if (!on && deck.sites.length >= RULES.deckSites) return tell('Take one cairn out first.'); edit({ sites: on ? deck.sites.filter(y => y !== x.id) : [...deck.sites, x.id] }); if (!on) tell(x.text); }}>{x.name}</button>; })}</div>
           <div class="curve" role="img" aria-label={`Cards by cost: ${curve.map((n, i) => `${i + 1}${i === 6 ? ' or more' : ''}: ${n}`).join(', ')}`}>{curve.map((n, i) => <span key={i}><i>{n || ''}</i><b style={{ height: `${(n / top) * 34}px` }} /><small>{i + 1}{i === 6 ? '+' : ''}</small></span>)}</div>

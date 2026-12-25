@@ -1,7 +1,7 @@
 import { CARD } from '../src/shared/cards.ts';
 import { STARTER_DECKS } from '../src/shared/decks.ts';
 import { applyAction, createGame, findUnit, powerOf } from '../src/shared/engine.ts';
-import type { Action, GameEvent, GameState, Place, Seat, SiteIndex, Target, UnitInst, WickOrder } from '../src/shared/types.ts';
+import type { Action, GameEvent, GameState, Picks, Place, Seat, SiteIndex, Target, UnitInst, WickOrder } from '../src/shared/types.ts';
 
 /** Indexes into STARTER_DECKS. */
 export const KILN = 0, MOSS = 1, TIDE = 2, HUSH = 3;
@@ -17,7 +17,7 @@ export function board(o: { wardens?: [number, number]; sites?: [string, string];
 }
 export function put(s: GameState, seat: Seat, place: Place, def: string, over: Partial<UnitInst> = {}): number {
   const uid = s.nextUid++, d = CARD[def];
-  const u: UnitInst = { uid, def, owner: seat, power: d.power!, notch: false, tempPower: 0, damage: 0, keywords: { ...d.keywords }, tempKeywords: {}, tools: [], spent: false, dazed: false, ...over };
+  const u: UnitInst = { uid, def, owner: seat, power: d.power!, notch: false, tempPower: 0, damage: 0, keywords: { ...d.keywords }, tempKeywords: {}, tools: [], spent: false, stirred: false, dazed: false, ...over };
   if (place === 'camp') s.players[seat].camp.push(u);
   else { s.sites[place].units[seat].push(u); s.sites[place].holder = seat; }
   return uid;
@@ -40,12 +40,17 @@ export class Table {
     return this;
   }
   /** Give the active player a card and play it. */
-  play(def: string, o: { place?: Place; targets?: Target[]; eager?: boolean } = {}): this {
+  play(def: string, o: { place?: Place; mode?: number; targets?: Target[]; again?: Picks; eager?: boolean } = {}): this {
     return this.act({ type: 'play', card: give(this.s, this.s.active, def), ...o });
   }
-  /** Both players let everything happen. */
+  /** Both players let everything happen; simultaneous triggers keep the order they came in. */
   pass(): this {
-    for (let i = 0; i < 40 && !this.s.pending && (this.s.stack.length || this.s.standoff); i++) this.act({ type: 'pass' });
+    for (let i = 0; i < 60 && (this.s.pending?.kind === 'order' || (!this.s.pending && (this.s.stack.length || this.s.standoff))); i++) this.act(this.s.pending?.kind === 'order' ? { type: 'order', items: this.s.pending.items } : { type: 'pass' });
+    return this;
+  }
+  /** Both let the stack empty, but a standoff stays open. */
+  settle(): this {
+    for (let i = 0; i < 60 && (this.s.pending?.kind === 'order' || (!this.s.pending && this.s.stack.length)); i++) this.act(this.s.pending?.kind === 'order' ? { type: 'order', items: this.s.pending.items } : { type: 'pass' });
     return this;
   }
   move(to: Place, ...units: number[]): this { return this.act({ type: 'move', units, to }); }

@@ -101,7 +101,7 @@ describe('the stack', () => {
 
 describe('standoffs and clashes', () => {
   it('taking an empty cairn gives 1 light after both pass', () => {
-    const t = table(), dog = put(t.s, 0, 'camp', 'causeway-dog');
+    const t = table({ wardens: [KILN, KILN] }), dog = put(t.s, 0, 'camp', 'causeway-dog');
     t.move(0, dog);
     expect(t.s.standoff).toMatchObject({ site: 0, mover: 0, focus: 0 });
     expect(() => t.play('causeway-dog', { place: 'camp' })).toThrow(/standoff/);
@@ -197,7 +197,7 @@ describe('end of turn, buried cards, tools', () => {
     t.act({ type: 'play', card, place: 0 });
     expect([t.place(card), t.ready(0)]).toEqual([0, ready]);
     const u = table(), dog = put(u.s, 0, 0, 'causeway-dog'), lost = give(u.s, 0, 'lock-keeper');
-    u.act({ type: 'bury', card: lost, site: 0, pay: 'tide' }).move('camp', dog);
+    u.act({ type: 'bury', card: lost, site: 0, pay: 'tide' }).move('camp', dog).pass();
     expect([u.s.sites[0].buried, u.s.sites[0].holder, u.s.players[0].discard.map((c) => c.uid)]).toEqual([null, null, [lost]]);
   });
   it('a fitted tool adds power and keywords and comes home when the unit falls', () => {
@@ -205,6 +205,8 @@ describe('end of turn, buried cards, tools', () => {
     t.play('good-thick-coat');
     const tool = t.s.players[0].tools[0].uid;
     t.act({ type: 'fit', tool, unit: dog });
+    expect([t.s.stack.length, t.power(dog)]).toEqual([1, 2]); // it can be answered
+    t.pass();
     expect(t.power(dog)).toBe(3);
     t.play('stray-ember', { targets: [at(dog)] }).pass().play('stray-ember', { targets: [at(dog)] }).pass();
     expect([t.place(dog), t.s.players[0].tools.map((x) => x.uid)]).toEqual([undefined, [tool]]);
