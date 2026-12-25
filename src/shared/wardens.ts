@@ -1,25 +1,26 @@
 import type { WardenDef } from './types.ts';
 
+/** A warden's power spends the warden, so it works once per own turn cycle. */
 export const WARDENS: WardenDef[] = [
   {
-    id: 'marl-osterby', name: 'Marl Osterby', title: 'Keeper of the Long Firing', order: 'kiln', motif: 'kilnpot',
-    power: { name: 'Stoke', cost: 1, target: 'ally', text: 'Deal 1 damage to an ally. It gets +2 power this round.' },
-    passive: { name: 'Well Fired', text: 'When your unit survives damage outside a clash, it gets +1 power.' },
+    id: 'marl-osterby', name: 'Marl Osterby', title: 'Keeper of the Long Firing', orders: ['kiln', 'tide'], motif: 'kilnpot',
+    power: { name: 'Stoke', cost: 1, marks: 0, speed: 'quick', target: 'ally', text: 'Deal 1 damage to an ally. It gets +2 power this turn.' },
+    passive: { name: 'Well Fired', text: 'The first time each turn your unit survives damage outside a clash, draw a card.' },
   },
   {
-    id: 'wenna-loambridge', name: 'Wenna Loambridge', title: 'Mender of Hedges', order: 'moss', motif: 'leaf',
-    power: { name: 'Graft', cost: 2, target: 'ally', text: 'An ally gets +1 power and +1 health.' },
-    passive: { name: 'Patient Ground', text: 'Dawn: your units heal 1.' },
+    id: 'wenna-loambridge', name: 'Wenna Loambridge', title: 'Mender of Hedges', orders: ['moss', 'hush'], motif: 'leaf',
+    power: { name: 'Graft', cost: 2, marks: 0, speed: 'plain', target: 'ally', text: 'Notch an ally.' },
+    passive: { name: 'Patient Ground', text: 'Your notched units have brace 1.' },
   },
   {
-    id: 'tamsin-eelwright', name: 'Tamsin Eelwright', title: 'Pilot of the Fog Ferry', order: 'tide', motif: 'boat',
-    power: { name: 'Cast Off', cost: 1, target: 'ally', text: 'Give an ally swift. It may move again this round.' },
-    passive: { name: 'Following Wind', text: 'When your unit moves, it gets +1 power this round.' },
+    id: 'tamsin-eelwright', name: 'Tamsin Eelwright', title: 'Pilot of the Fog Ferry', orders: ['tide', 'moss'], motif: 'boat',
+    power: { name: 'Cast Off', cost: 1, marks: 0, speed: 'quick', target: 'ally', text: 'Return an ally at a cairn to your camp. Ready it.' },
+    passive: { name: 'Following Wind', text: 'The first unit you move each turn gets +1 power this turn.' },
   },
   {
-    id: 'ivo-duskwell', name: 'Ivo Duskwell', title: 'Ringer of the Low Bell', order: 'hush', motif: 'bell',
-    power: { name: 'Hush Now', cost: 1, target: 'enemy', text: 'An enemy gets −2 power this round.' },
-    passive: { name: 'Answering Toll', text: 'When your unit dies, deal 1 damage to the front enemy there.' },
+    id: 'ivo-duskwell', name: 'Ivo Duskwell', title: 'Ringer of the Low Bell', orders: ['hush', 'kiln'], motif: 'bell',
+    power: { name: 'Hush Now', cost: 1, marks: 0, speed: 'instant', target: 'enemy', text: 'An enemy gets −1 power this turn.' },
+    passive: { name: 'Answering Toll', text: 'The first time each turn an ally dies, gain 1 ember.' },
   },
 ];
 export const WARDEN: Record<string, WardenDef> = Object.assign(Object.create(null), Object.fromEntries(WARDENS.map((w) => [w.id, w])));
