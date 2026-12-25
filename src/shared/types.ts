@@ -1,26 +1,33 @@
-/** CONTRACT FILE. Rules engine data model. Change only via the orchestrator (see AGENTS.md). */
+/** CONTRACT FILE. Rules engine data model (rules v2, see memory-bank/design.md). Change only via the orchestrator. */
 export type Seat = 0 | 1;
-export type SiteIndex = 0 | 1 | 2;
+export type SiteIndex = 0 | 1;
+export type Place = 'camp' | SiteIndex;
 export type Order = 'kiln' | 'moss' | 'tide' | 'hush' | 'wayfarer'; // wayfarer = neutral
-export type Keyword = 'guard' | 'swift' | 'ward' | 'pierce' | 'regrow';
+export type WickOrder = Exclude<Order, 'wayfarer'>;
+export type Keyword = 'guard' | 'lag' | 'roam' | 'eager' | 'fleeting' | 'bury' | 'charge' | 'brace' | 'wary';
+/** Keyword -> value. Plain keywords have value 1; charge, brace and wary add up. */
+export type Keywords = Partial<Record<Keyword, number>>;
+export type Speed = 'plain' | 'quick' | 'instant';
 
-/** What the player must pick when playing a card / using a power. */
-export type TargetSpec = 'none' | 'ally' | 'enemy' | 'unit' | 'site';
-export type Target = { kind: 'unit'; uid: number } | { kind: 'site'; site: SiteIndex };
+/** What must be picked. `rite` = a rite waiting on the stack. */
+export type TargetSpec = 'none' | 'ally' | 'enemy' | 'unit' | 'site' | 'rite';
+export type Target = { kind: 'unit'; uid: number } | { kind: 'site'; site: SiteIndex } | { kind: 'item'; id: number };
 
 export interface CardDef {
   id: string;               // kebab-case, stable
   name: string;
   order: Order;
-  type: 'unit' | 'rite';    // rite = one-shot spell
-  cost: number;
-  power?: number;           // units
-  health?: number;          // units
-  keywords?: Keyword[];
+  type: 'unit' | 'rite' | 'tool';
+  cost: number;             // embers
+  marks: number;            // glints of the card's own order (always 0 for wayfarer)
+  power?: number;           // units; for tools the bonus given while fitted
+  keywords?: Keywords;      // for tools: given to the bearer
+  speed: Speed;
+  fit?: { cost: number; marks: number }; // tools that can be attached
   text: string;             // rules text, WITHOUT listing plain keywords ('' if vanilla)
-  target: TargetSpec;       // for units: target of the Arrive effect
-  /** if true, unit with a target may be played without one when no legal target exists (always true for units) */
-  motif: Motif;             // drawn by the client
+  target: TargetSpec;       // rites: picked while playing; units: picked when Arrive goes on the stack
+  companionOf?: string;     // warden id: may be that warden's companion
+  motif: Motif;
   token?: boolean;          // not collectible
 }
 /** Client owns an original SVG drawing for each motif. */
@@ -32,83 +39,144 @@ export type Motif =
   | 'lantern' | 'stone' | 'boot' | 'shield' | 'spear' | 'hound' | 'eye' | 'scroll';
 
 export interface WardenDef {
-  id: string; name: string; title: string; order: Exclude<Order, 'wayfarer'>;
-  power: { name: string; cost: number; text: string; target: TargetSpec }; // usable once per round
+  id: string; name: string; title: string; orders: [WickOrder, WickOrder];
+  power: { name: string; cost: number; marks: number; speed: Speed; text: string; target: TargetSpec }; // spends the warden
   passive: { name: string; text: string };
   motif: Motif;
 }
 export interface SiteDef { id: string; name: string; text: string; motif: Motif }
 
-export interface Deck { name: string; warden: string; cards: string[] } // card ids, repeated for copies
+export interface Deck {
+  name: string; warden: string;
+  companion: string;        // card id, not repeated in `cards`; counts towards its copy limit and the deck size
+  cards: string[];          // card ids, repeated for copies
+  wicks: Partial<Record<WickOrder, number>>; // adds up to RULES.wicks
+  sites: string[];          // 3 different site ids
+}
 
 export interface CardInst { uid: number; def: string }
+export interface WickInst { uid: number; order: WickOrder; spent: boolean }
+export interface ToolInst { uid: number; def: string; spent: boolean }
 export interface UnitInst {
   uid: number; def: string; owner: Seat;
-  power: number;            // current, incl. permanent buffs
-  tempPower: number;        // extra this round only (effective power = max(0, power + tempPower))
-  health: number; maxHealth: number;
-  keywords: Keyword[];      // current keywords
-  wardUp: boolean;          // ward still unspent
-  moved: boolean;           // already moved this round
-  arrived: boolean;         // entered play this round
+  power: number;            // printed + lasting changes other than the notch
+  notch: boolean;           // +1 power, at most one
+  tempPower: number;        // this turn only
+  damage: number;           // falls when damage >= effective power (and >= 1)
+  keywords: Keywords;       // printed and lasting
+  tempKeywords: Keywords;   // this turn only
+  tools: ToolInst[];        // fitted
+  spent: boolean;
+  dazed: boolean;           // deals no clash damage this turn
 }
-export interface SiteState { def: string; units: [UnitInst[], UnitInst[]] } // by seat; index 0 = front
-export type Phase = 'mulligan' | 'action' | 'over';
+export interface SiteState {
+  def: string;
+  holder: Seat | null;
+  units: [UnitInst[], UnitInst[]];                 // by seat
+  buried: { seat: Seat; card: CardInst; turn: number } | null; // turn it was buried
+  scored: [boolean, boolean];                      // already paid this seat this turn
+}
 
+/** Something waiting on the stack; the last one resolves first. */
+export interface StackItem {
+  id: number; seat: Seat;
+  kind: 'rite' | 'power' | 'trigger';
+  def: string;              // card, warden or site id
+  source: number | null;    // uid of the card or unit
+  trigger?: TriggerName;
+  place?: Place;            // where the source stood
+  targets: Target[];
+  onlyAt?: SiteIndex;       // played from buried: targets must be here
+}
+export type TriggerName = 'arrive' | 'lastLight' | 'dawn' | 'dusk' | 'take' | 'hold' | 'attack' | 'defend' | 'other';
+
+/** A decision the game waits for; `active` is the seat that must make it. */
+export type Pending =
+  | { kind: 'target'; seat: Seat; item: number }                                   // pick for a trigger on the stack
+  | { kind: 'assign'; seat: Seat; site: SiteIndex; total: number };                // order the enemies for clash damage
+
+/** mover acts first; `passes` counts passes in a row while nothing is waiting. */
+export interface Standoff { site: SiteIndex; mover: Seat; focus: Seat; passes: number }
+
+export type Phase = 'mulligan' | 'day' | 'over';
 export interface PlayerState {
-  name: string; warden: string;
+  name: string; warden: string; wardenSpent: boolean;
+  companion: CardInst | null;                      // set aside, playable; null once played
   deck: CardInst[]; hand: CardInst[]; discard: CardInst[];
-  embers: number; light: number;
-  powerUsed: boolean; mulliganed: boolean;
+  wickDeck: WickInst[]; wicks: WickInst[];
+  camp: UnitInst[]; tools: ToolInst[];             // unfitted tools
+  embers: number; glints: Record<WickOrder, number>;
+  light: number; mulliganed: boolean;
+  played: number;                                  // cards played this turn (chorus)
 }
 export interface GameState {
-  phase: Phase; round: number;
-  active: Seat;             // who may act now (action phase)
-  first: Seat;              // holds initiative this round
-  passes: number;           // consecutive passes
+  phase: Phase; turn: number;                      // counts both players' turns, from 1
+  turnSeat: Seat; first: Seat;
+  active: Seat;                                    // who must act now
+  passes: number;                                  // passes in a row while something waits
+  stack: StackItem[]; pending: Pending | null;
+  standoff: Standoff | null; standoffs: SiteIndex[]; // running, and still to come
+  assigned: [number[] | null, number[] | null];    // clash damage order chosen by each seat
   players: [PlayerState, PlayerState];
-  sites: [SiteState, SiteState, SiteState];
-  winner: Seat | 'draw' | null;
-  endReason: 'light' | 'rounds' | 'concede' | 'timeout' | null;
+  sites: [SiteState, SiteState];
+  winner: Seat | null;
+  endReason: 'light' | 'concede' | 'timeout' | null;
   rng: number; nextUid: number;
 }
 
-/** What one player is allowed to know. `me`/`foe` are relative; `sites[].units` stay indexed by absolute seat. */
-export interface PlayerView {
-  seat: Seat; phase: Phase; round: number; active: Seat; first: Seat; passes: number;
-  me: { name: string; warden: string; hand: CardInst[]; deckCount: number; discard: CardInst[]; embers: number; light: number; powerUsed: boolean; mulliganed: boolean };
-  foe: { name: string; warden: string; handCount: number; deckCount: number; discard: CardInst[]; embers: number; light: number; powerUsed: boolean; mulliganed: boolean };
-  sites: [SiteState, SiteState, SiteState];
-  winner: Seat | 'draw' | null;
-  endReason: GameState['endReason'];
+type Shared = Pick<PlayerState, 'name' | 'warden' | 'wardenSpent' | 'companion' | 'discard' | 'wicks' | 'camp' | 'tools' | 'embers' | 'glints' | 'light' | 'mulliganed' | 'played'>
+  & { deckCount: number; wickDeckCount: number };
+/** A buried card's identity is known to its owner only. */
+export type SiteView = Omit<SiteState, 'buried'> & { buried: { seat: Seat; card: CardInst | null; turn: number } | null };
+/** What one player is allowed to know. `me`/`foe` are relative; everything indexed by seat stays absolute. */
+export interface PlayerView extends Omit<GameState, 'players' | 'sites' | 'rng' | 'nextUid'> {
+  seat: Seat;
+  me: Shared & { hand: CardInst[] };
+  foe: Shared & { handCount: number };
+  sites: [SiteView, SiteView];
 }
 
 export type Action =
-  | { type: 'mulligan'; cards: number[] }                       // uids to replace, may be []
-  | { type: 'play'; card: number; site?: SiteIndex; target?: Target } // site required for units
-  | { type: 'move'; unit: number; to: SiteIndex }
-  | { type: 'power'; target?: Target }
-  | { type: 'pass' }
+  | { type: 'mulligan'; cards: number[] }                              // at most RULES.mulliganMax uids
+  | { type: 'wick'; wick: number; give: 'ember' | 'glint' }            // allowed whenever you may act
+  | { type: 'play'; card: number; place?: Place; targets?: Target[]; eager?: boolean } // hand, companion or buried card
+  | { type: 'bury'; card: number; site: SiteIndex; pay: WickOrder }
+  | { type: 'move'; units: number[]; to: Place }
+  | { type: 'power'; targets?: Target[] }
+  | { type: 'fit'; tool: number; unit: number }
+  | { type: 'choose'; target: Target | null }                          // answers pending 'target'; null only if none is legal
+  | { type: 'assign'; order: number[] }                                // answers pending 'assign'
+  | { type: 'pass' }                                                   // stack or standoff
+  | { type: 'endTurn' }
   | { type: 'concede' };
 
 /** Ordered log of what happened; the client animates these. */
 export type GameEvent =
-  | { t: 'roundStart'; round: number; first: Seat; lightValue: number }
-  | { t: 'draw'; seat: Seat; card: CardInst | null }            // null when hidden from the viewer
-  | { t: 'burn'; seat: Seat; def: string }                      // hand full, card discarded
-  | { t: 'play'; seat: Seat; def: string; uid: number; site?: SiteIndex; target?: Target }
-  | { t: 'summon'; seat: Seat; unit: UnitInst; site: SiteIndex }
-  | { t: 'move'; seat: Seat; uid: number; from: SiteIndex; to: SiteIndex }
-  | { t: 'power'; seat: Seat; warden: string; target?: Target }
+  | { t: 'turnStart'; turn: number; seat: Seat }
+  | { t: 'kindle'; seat: Seat; wicks: WickInst[] }
+  | { t: 'wick'; seat: Seat; uid: number; give: 'ember' | 'glint'; order: WickOrder }
+  | { t: 'draw'; seat: Seat; card: CardInst | null }                   // null when hidden from the viewer
+  | { t: 'reshuffle'; seat: Seat }                                     // empty deck: discard shuffled in
+  | { t: 'play'; seat: Seat; def: string; uid: number; place?: Place; from: 'hand' | 'companion' | 'buried' }
+  | { t: 'bury'; seat: Seat; uid: number; site: SiteIndex }
+  | { t: 'unearth'; seat: Seat; def: string; site: SiteIndex }         // buried card lost with its cairn
+  | { t: 'stack'; item: StackItem }
+  | { t: 'resolve'; id: number; def: string; fizzled?: boolean }
+  | { t: 'summon'; seat: Seat; unit: UnitInst; place: Place }
+  | { t: 'tool'; seat: Seat; tool: ToolInst; unit: number | null }     // arrives at camp, or fitted to a unit
+  | { t: 'move'; seat: Seat; uids: number[]; to: Place; recall?: boolean }
+  | { t: 'ready' | 'spend'; uid: number }
   | { t: 'pass'; seat: Seat; auto?: boolean }
-  | { t: 'clashStart'; site: SiteIndex }
-  | { t: 'damage'; uid: number; amount: number; health: number }
-  | { t: 'wardBreak'; uid: number }
-  | { t: 'heal'; uid: number; amount: number; health: number }
-  | { t: 'buff'; uid: number; power: number; health: number; temp?: boolean }
-  | { t: 'keyword'; uid: number; keyword: Keyword }
-  | { t: 'death'; uid: number; def: string; seat: Seat; site: SiteIndex }
-  | { t: 'bounce'; uid: number; def: string; seat: Seat }       // returned to hand
-  | { t: 'embers'; seat: Seat; amount: number }
-  | { t: 'light'; seat: Seat; amount: number; site?: SiteIndex; total: number }
-  | { t: 'gameOver'; winner: Seat | 'draw'; reason: NonNullable<GameState['endReason']> };
+  | { t: 'standoff'; site: SiteIndex; mover: Seat }
+  | { t: 'clash'; site: SiteIndex; attack: number; defend: number }
+  | { t: 'damage'; uid: number; amount: number }
+  | { t: 'heal' }                                                      // all damage is gone
+  | { t: 'buff'; uid: number; power: number; temp?: boolean; notch?: boolean }
+  | { t: 'keyword'; uid: number; keyword: Keyword; value: number }
+  | { t: 'daze'; uid: number }
+  | { t: 'death'; uid: number; def: string; seat: Seat; place: Place }
+  | { t: 'bounce'; uid: number; def: string; seat: Seat }
+  | { t: 'holder'; site: SiteIndex; seat: Seat | null }
+  | { t: 'light'; seat: Seat; amount: number; why: 'take' | 'hold' | 'card' | 'reshuffle'; site?: SiteIndex; total: number }
+  | { t: 'lightDenied'; seat: Seat; site: SiteIndex }                  // last light may not come from this take
+  | { t: 'gameOver'; winner: Seat; reason: NonNullable<GameState['endReason']> };
