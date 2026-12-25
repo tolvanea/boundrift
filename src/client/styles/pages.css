@@ -41,3 +41,4 @@ button.choice:hover:not(:disabled) { background: #fff; } .choice.main { backgrou
   .warden-grid { grid-template-columns: 1fr; } .sheet .detail { flex-direction: column; align-items: center; } .sheet .detail-notes { width: 100%; }
 }
 @media (max-width: 760px) { .split small { display: none; } .deck-option b { white-space: normal; line-height: 1.1; font-size: 15px; } .deck-option small { font-size: 12px; } .deck-option .portrait { width: 40px; height: 40px; } .deck-options { max-height: 230px; } }
+.extra { display: flex; flex-wrap: wrap; gap: 5px 10px; align-items: center; text-align: left; } .extra > small { flex-basis: 100%; font-weight: 700; color: var(--ink2); } .wick-count { display: inline-flex; align-items: center; gap: 4px; font-weight: 700; } .site-chip { border: 2px solid var(--ink); padding: 2px 7px; font-size: 13px; background: var(--paper3); } .site-chip.on { background: var(--ink); color: var(--paper3); }

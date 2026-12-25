@@ -50,7 +50,7 @@ export function DeckPicker({ onChange }: { onChange?: (d: SavedDeck) => void }) 
     <fieldset class="deck-picker"><legend>Your deck</legend>
       <div class="deck-options">{allDecks().map(d => {
         const ok = validateDeck(plain(d)).ok, w = WARDEN[d.warden];
-        return <button key={d.id} class={`deck-option o-${w.order}`} disabled={!ok} aria-pressed={d.id === id} onClick={() => { chooseDeck(d.id); set(d.id); onChange?.(d); }}>
+        return <button key={d.id} class={`deck-option o-${w.orders[0]}`} disabled={!ok} aria-pressed={d.id === id} onClick={() => { chooseDeck(d.id); set(d.id); onChange?.(d); }}>
           <Portrait warden={d.warden} /><span><b>{d.name}</b><small>{ok ? w.name : 'Not finished'}</small></span></button>;
       })}</div>
     </fieldset>

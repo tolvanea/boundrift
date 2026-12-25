@@ -1,4 +1,3 @@
-import { useMemo } from 'preact/hooks';
 import { RULES } from '../../shared/rules.ts';
 import { CARD } from '../../shared/cards.ts';
 import { Cairn } from '../art/Scene.tsx';
@@ -7,27 +6,27 @@ import { KEYWORD_TEXT, TRIGGER_TEXT } from '../match/text.ts';
 import { CardFace } from '../ui/Card.tsx';
 import { Icon } from '../ui/Icon.tsx';
 
-const Mini = ({ id, p, h, hit }: { id: string; p: number; h: string; hit?: boolean }) => <span class={`rule-unit ${hit ? 'hit' : ''}`}><img src={cardArt(id, CARD[id].motif, CARD[id].order)} alt="" /><b>{p}</b><b>{h}</b></span>;
+const Mini = ({ id, p, hit }: { id: string; p: string; hit?: boolean }) => <span class={`rule-unit ${hit ? 'hit' : ''}`}><img src={cardArt(id, CARD[id].motif, CARD[id].order)} alt="" /><b>{p}</b></span>;
 
 export function RulesBody() {
-  const sample = useMemo(() => CARD['spore-gatherer'], []);
   return (
     <div class="rules">
-      <p class="lede">Two wardens race to light the cairns of a night moor. Have more power standing at a cairn at dusk and it gives you light. First to {RULES.lightToWin} light wins.</p>
-      <section class="rule-fig"><div class="fig"><CardFace def={sample} size="big" /></div>
-        <div><h3>A card</h3><p>Top left is its <b>cost</b> in embers. A unit has <b>power</b> on the left, the damage it deals and its weight when a cairn is counted, and <b>health</b> on the right. A <b>rite</b> has neither: it takes effect once and is gone.</p>
-          <h3>Dawn</h3><p>Draw {RULES.drawPerRound} cards (you can hold {RULES.handMax}). You get one ember more than the round number, up to {RULES.emberMax}. Up to {RULES.emberCarry} unspent embers carry over.</p>
-          <h3>Day</h3><p>Take turns doing <b>one thing</b>: play a card, move a unit to another cairn (costs {RULES.moveCost}, once a round, not in the round it arrived), use your warden's power, or pass. You can act again after passing. Two passes in a row end the day.</p></div></section>
-      <section class="rule-fig"><div class="fig clash-fig"><div><Mini id="tollgate-twins" p={2} h="6→1" hit /><Mini id="causeway-dog" p={3} h="3" /></div><Cairn lit="me" /><div><Mini id="peat-ox" p={5} h="8→3" hit /></div></div>
-        <div><h3>Dusk: the clash</h3><p>Cairns are settled from left to right. Both lines strike at the same time. Damage goes to units with <b>guard</b> first, then from the front (left) to the back, and what is left over spills on to the next unit. Damage stays between rounds.</p>
-          <p>Then whoever has more power still standing takes the light: {RULES.lightByRound.map((l, i, a) => `${l.value} from round ${l.from}${i < a.length - 1 ? ', ' : ''}`)}. A tie gives nothing.</p>
-          <p>A skull <Icon name="skull" /> marks units that would fall if the day ended now, and the flame on each cairn shows who would hold it.</p></div></section>
-      <section><h3>The end</h3><p>Reach {RULES.lightToWin} light at the end of a round to win. If both do, the higher total wins. After round {RULES.lastRound}, the higher total wins. The lead passes to the other player every round.</p></section>
+      <p class="lede">Two wardens race to light the cairns of a night moor. Send units to take the two cairns and keep them. First to {RULES.lightToWin} light wins.</p>
+      <section class="rule-fig"><div class="fig"><CardFace def={CARD['bracken-ram']} size="big" /></div>
+        <div><h3>A card</h3><p>Top left is its <b>cost</b> in embers, with coloured <b>marks</b> under it for glints. A <b>unit</b> has <b>power</b>: the damage it deals, and the damage that fells it. A <b>rite</b> takes effect once. A <b>tool</b> stays at your camp or is fitted to a unit.</p>
+          <h3>Wicks</h3><p>You kindle {RULES.kindlePerTurn} wicks a turn. Spend a wick for 1 ember; it is ready again next turn. A glint costs more: the wick goes back under your wick deck. One wick can give both. Cards pay by themselves when you play them.</p>
+          <h3>Your turn</h3><p>Everything wakes, held cairns give light, you kindle and draw {RULES.drawPerTurn}. Then do as much as you like: play cards, move units, use your warden. When you end the turn, all damage heals and unspent embers are lost.</p></div></section>
+      <section class="rule-fig"><div class="fig clash-fig"><div><Mini id="tollgate-twins" p="3" hit /><Mini id="causeway-dog" p="2" hit /></div><Cairn lit="me" /><div><Mini id="peat-ox" p="7" /></div></div>
+        <div><h3>Moving</h3><p>Units arrive spent, at your camp or a cairn you hold. A ready unit is spent to move between camp and a cairn. Pick several to send them together.</p>
+          <h3>Standoff and clash</h3><p>Moving to a cairn you do not hold starts a standoff. Both players may use quick cards, in turns, until both pass. If only one side is there, it takes the cairn. Otherwise they clash: both sides deal their whole power at once, felling one unit before the next.</p>
+          <p>If a defender is left, the attackers go back to camp. If only attackers are left, the cairn is theirs.</p></div></section>
+      <section><h3>Light</h3><p>Taking a cairn gives {RULES.takeLight} light, holding one at your dawn gives {RULES.holdLight}, at most once per cairn each turn. The light that wins cannot come from taking a cairn unless you scored both this turn; you draw a card instead. If your deck runs out, your discard is shuffled into it and the opponent gains 1 light.</p></section>
+      <section><h3>The stack</h3><p>Rites and effects wait before they happen, so they can be answered. The newest happens first, once both players pass. Only instant cards can answer.</p></section>
       <section class="two"><div><h3>Keywords</h3><dl>{Object.entries(KEYWORD_TEXT).map(([k, t]) => <div key={k}><dt><Icon name={k} />{k}</dt><dd>{t}</dd></div>)}</dl></div>
-        <div><h3>When things happen</h3><dl>{Object.entries(TRIGGER_TEXT).map(([k, t]) => <div key={k}><dt>{k}</dt><dd>{t}</dd></div>)}</dl></div></section>
-      <section><h3>Decks</h3><p>One warden and {RULES.deckSize} cards, at most {RULES.maxCopies} of each. Use your warden's order, one other order, and any wayfarers.</p>
+        <div><h3>When things happen</h3><dl>{Object.entries(TRIGGER_TEXT).map(([k, t]) => <div key={k}><dt>{k}</dt><dd>{t}</dd></div>)}</dl><p><b>Notch:</b> a lasting +1 power. A unit has one at most. <b>Dazed:</b> deals no clash damage this turn.</p></div></section>
+      <section><h3>Decks</h3><p>One warden, their companion and at least {RULES.deckMin - 1} more cards in the warden's two orders or wayfarer, at most {RULES.maxCopies} of each. Also {RULES.wicks} wicks and {RULES.deckSites} cairns, one of which is drawn for each game.</p>
         <h3>Controls</h3><p>Drag a card or unit to where you want it, or click it and then click the target. Hover, or press and hold on a touch screen, to read a card.</p>
-        <p class="keylist"><kbd>1</kbd>–<kbd>9</kbd> choose a card <kbd>Q</kbd><kbd>W</kbd><kbd>E</kbd> choose a cairn <kbd>P</kbd> warden power <kbd>Space</kbd> pass <kbd>Esc</kbd> cancel</p></section>
+        <p class="keylist"><kbd>1</kbd>–<kbd>9</kbd> choose a card <kbd>Q</kbd> camp <kbd>W</kbd><kbd>E</kbd> cairns <kbd>P</kbd> warden power <kbd>Space</kbd> pass or end turn <kbd>Esc</kbd> cancel</p></section>
     </div>
   );
 }

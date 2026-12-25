@@ -23,3 +23,4 @@
 .portrait { width: 46px; height: 46px; flex: none; }
 .warden-detail, .site-detail { width: 290px; display: grid; gap: 7px; font-size: 14.5px; line-height: 1.35; } .wd-head { display: flex; gap: 10px; align-items: center; } .wd-head h3, .site-detail h3 { font-size: 19px; } .wd-head span { font-size: 14px; color: var(--ink2); } .wd-head .portrait { width: 60px; height: 60px; }
 .mini-cost { display: inline-flex; align-items: center; gap: 2px; font-weight: 700; } .mini-cost .icon { color: var(--red); }
+.cost .mark { position: absolute; bottom: 16%; left: 38%; } .cost .mark + .mark { left: 58%; } .card .cost { overflow: visible; } .card.t-tool .card-art { border-bottom-style: dashed; } .o-wayfarer .rite-tag { background: #7d5c2c; }

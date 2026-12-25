@@ -1,22 +1,26 @@
 import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'preact/hooks';
-import type { Action, Seat, SiteIndex, UnitInst } from '../../shared/types.ts';
+import type { Action, Place, PlayerView, Seat, StackItem, ToolInst, UnitInst } from '../../shared/types.ts';
 import { EMOTES, type EmoteId } from '../../shared/protocol.ts';
 import { CARD } from '../../shared/cards.ts';
 import { RULES } from '../../shared/rules.ts';
 import { SITE } from '../../shared/sites.ts';
 import { WARDEN } from '../../shared/wardens.ts';
-import { effectivePower, forecastSite, legalActions, lightValue } from '../../shared/engine.ts';
-import { cardArt } from '../art/compose.ts';
+import { keywordOf, legalActions, powerOf, stateFromView, strikeTotal } from '../../shared/engine.ts';
+import { defaultOrder } from '../../shared/core.ts';
+import { cardArt, blockArt } from '../art/compose.ts';
 import { Cairn, Moor } from '../art/Scene.tsx';
 import { sound } from '../lib/sound.ts';
-import { CardDetail, CardFace, Portrait, RulesText, WardenDetail } from '../ui/Card.tsx';
+import { CardDetail, CardFace, Marks, Portrait, RulesText, WardenDetail } from '../ui/Card.tsx';
 import { MuteButton, Sheet } from '../ui/bits.tsx';
 import { Icon } from '../ui/Icon.tsx';
 import { RulesBody } from '../screens/Rules.tsx';
 import type { MatchController, Orb } from './controller.ts';
-import { findUnit, matching, promptFor, siteName, whyNot, whyNotHere, type Pick } from './text.ts';
+import { cardOf, defName, findUnit, itemLabel, matching, promptFor, situation, targetName, viewUnits, whyNot, type Pick } from './text.ts';
 
-const SITES3 = [0, 1, 2] as const;
+const SITES2 = [0, 1] as const;
+const PLACES = ['camp', 0, 1] as const;
+const toPlace = (s: string | undefined): Place | undefined => (s === 'camp' ? 'camp' : s === '0' ? 0 : s === '1' ? 1 : undefined);
+
 type Tip = { key: string; x: number; y: number; w: number; h: number; touch: boolean };
 
 export function Match({ c, onExit }: { c: MatchController; onExit: () => void }) {
@@ -32,55 +36,58 @@ export function Match({ c, onExit }: { c: MatchController; onExit: () => void })
   const v = c.view!;
   const can = c.canAct;
   const legal = useMemo<Action[]>(() => (can ? legalActions(v) : []), [v, can]);
-  const forecast = useMemo(() => {
-    if (c.busy || v.phase !== 'action') return null;
-    try { return SITES3.map(i => forecastSite(v, i)); } catch (e) { console.error(e); return null; }
-  }, [v, c.busy]);
-  const doomed = useMemo(() => {
-    const s = new Set<number>();
-    if (forecast) for (const i of SITES3) { const alive = new Set([...forecast[i].mineLeft, ...forecast[i].foeLeft]); for (const row of v.sites[i].units) for (const u of row) if (!alive.has(u.uid)) s.add(u.uid); }
-    return s;
-  }, [forecast]);
+  const state = stateFromView(v);
+  const pw = (u: UnitInst): number => powerOf(state, u, findUnit(v, u.uid)?.place ?? 'camp');
+  const choosing = can && v.pending?.kind === 'target', dividing = can && v.pending?.kind === 'assign' ? v.pending : null;
+  const [order, setOrder] = useState<number[]>([]);
+  useEffect(() => setOrder([]), [dividing?.site, dividing?.total, v.turn]);
 
   // A pick only makes sense while it is still legal.
   useEffect(() => { if (pick && (!can || !matching(legal, pick).length)) setPick(null); }, [legal, can]);
-  const acts = pick ? matching(legal, pick) : [];
-  const okSites = new Set<SiteIndex>(), okUnits = new Set<number>();
+  const acts = choosing ? legal : pick ? matching(legal, pick) : [];
+  const okPlaces = new Set<Place>(), okUnits = new Set<number>(), okItems = new Set<number>();
   for (const a of acts) {
-    if (a.type === 'move') okSites.add(a.to);
-    else if (a.type === 'play' && a.site !== undefined && pick?.kind === 'card' && pick.site === undefined) okSites.add(a.site);
-    else if ((a.type === 'play' || a.type === 'power') && a.target) { if (a.target.kind === 'site') okSites.add(a.target.site); else okUnits.add(a.target.uid); }
+    if (a.type === 'move') { if (pick?.kind === 'units' && pick.uids.every(u => acts.some(b => b.type === 'move' && b.units[0] === u && b.to === a.to))) okPlaces.add(a.to); }
+    else if (a.type === 'play' && a.place !== undefined) okPlaces.add(a.place);
+    else if (a.type === 'bury') okPlaces.add(a.site);
+    else if (a.type === 'fit') okUnits.add(a.unit);
+    else {
+      const t = a.type === 'choose' ? a.target : a.type === 'play' || a.type === 'power' ? a.targets?.[0] : undefined;
+      if (t?.kind === 'site') okPlaces.add(t.site); else if (t?.kind === 'unit') okUnits.add(t.uid); else if (t?.kind === 'item') okItems.add(t.id);
+    }
   }
-  const instant = acts.length === 1 && ((acts[0].type === 'play' && !acts[0].target && acts[0].site === undefined) || (acts[0].type === 'power' && !acts[0].target)) ? acts[0] : null;
+  if (dividing) for (const u of viewUnits(v, v.seat === 0 ? 1 : 0, dividing.site)) if (!order.includes(u.uid)) okUnits.add(u.uid);
+  const instant = !choosing && acts.length === 1 && acts[0].type === 'play' && !acts[0].targets && acts[0].place === undefined ? acts[0] : null;
 
   const act = (a: Action) => { setPick(null); setTip(null); c.act(a); };
   const refuse = (text: string) => { sound('no'); c.say(text); };
   const start = (p: Pick): boolean => {
     if (c.busy || c.pending) return false;
     if (c.status !== 'online') { refuse('Not connected. Trying to reconnect…'); return false; }
-    if (!matching(legal, p).length) { refuse(whyNot(v, p) ?? 'That is not possible now.'); return false; }
+    if (!matching(legal, p).length) {
+      const only = p.kind === 'card' && !p.eager && !p.bury ? [{ ...p, eager: true }, { ...p, bury: true }].find(x => matching(legal, x).length) : undefined;
+      if (!only) { refuse(whyNot(v, p)); return false; }
+      p = only;
+    }
     setPick(p); setTip(null); return true;
   };
-  /** The player pointed at a cairn or unit while something is picked. */
-  const choose = (p: Pick, at: { site?: SiteIndex; uid?: number }) => {
-    const list = matching(legal, p);
-    const site = at.site ?? (at.uid !== undefined ? findUnit(v, at.uid)?.site : undefined);
-    const now = list.find(a => (a.type === 'play' || a.type === 'power') && !a.target && !(a.type === 'play' && a.site !== undefined));
-    if (now) return act(now);
-    const move = list.find(a => a.type === 'move' && a.to === site);
-    if (move) return act(move);
-    if (p.kind === 'card' && p.site === undefined && list.some(a => a.type === 'play' && a.site !== undefined)) {
-      const here = list.filter(a => a.type === 'play' && a.site === site);
-      if (!here.length) return refuse(whyNotHere(v, p, at));
-      if (here.length === 1) return act(here[0]);
-      return setPick({ ...p, site });
-    }
-    const hit = list.find(a => (a.type === 'play' || a.type === 'power') && a.target && (a.target.kind === 'unit' ? a.target.uid === at.uid : a.target.site === site));
-    if (hit) return act(hit);
-    refuse(whyNotHere(v, p, at));
+  type At = { place?: Place; uid?: number; item?: number };
+  /** The player pointed at a place, unit or stack item while something is wanted. */
+  const choose = (p: Pick | null, at: At) => {
+    const place = at.place ?? (at.uid !== undefined ? findUnit(v, at.uid)?.place : undefined);
+    const hits = (t: { kind: string; uid?: number; site?: number; id?: number } | null | undefined) => !!t && (t.kind === 'unit' ? t.uid === at.uid : t.kind === 'site' ? t.site === place : t.id === at.item);
+    if (choosing) { const a = legal.find(x => x.type === 'choose' && hits(x.target)); return a ? act(a) : refuse('That cannot be chosen.'); }
+    if (!p) return;
+    if (p.kind === 'units') return place !== undefined && okPlaces.has(place) ? act({ type: 'move', units: p.uids, to: place }) : refuse(place !== p.from && place !== 'camp' && p.from !== 'camp' ? 'Only units with roam move from cairn to cairn.' : 'Choose another place.');
+    const a = matching(legal, p).find(x => (x.type === 'play' ? (x.targets ? hits(x.targets[0]) : x.place === undefined || x.place === place) : x.type === 'power' ? !x.targets || hits(x.targets[0]) : x.type === 'fit' ? x.unit === at.uid : x.type === 'bury' && x.site === place));
+    return a ? act(a) : refuse(promptFor(v, p));
   };
-  const pass = () => { if (can) { act({ type: 'pass' }); } else if (!c.busy && v.phase === 'action') refuse(`Wait: ${v.foe.name} is acting.`); };
-  const power = () => { const p: Pick = { kind: 'power' }; if (pick?.kind === 'power') return setPick(null); if (start(p)) { const l = matching(legal, p); if (l.length === 1 && l[0].type === 'power' && !l[0].target) act(l[0]); } };
+  const say = situation(v);
+  const pass = () => {
+    if (can && !v.pending) act({ type: v.stack.length || v.standoff ? 'pass' : 'endTurn' });
+    else if (!c.busy && v.phase === 'day') refuse(v.pending && can ? 'Make your choice first.' : `Wait: ${v.foe.name} is acting.`);
+  };
+  const power = () => { if (pick?.kind === 'power') return setPick(null); start({ kind: 'power' }); };
 
   // ---------------------------------------------------------------- pointer: hover, long press, drag
   const live = useRef({ start, choose, pick, busy: c.busy }); live.current = { start, choose, pick, busy: c.busy };
@@ -109,7 +116,8 @@ export function Match({ c, onExit }: { c: MatchController; onExit: () => void })
       clearTimeout(hover); setTip(null);
       const src = e.target.closest<HTMLElement>('[data-drag]');
       const [kind, uid] = src?.dataset.drag?.split(':') ?? [];
-      const p: Pick | null = kind === 'card' || kind === 'unit' ? { kind, uid: Number(uid) } : null;
+      const held = live.current.pick, id = Number(uid);
+      const p: Pick | null = kind === 'card' || kind === 'tool' ? { kind, uid: id } : kind === 'unit' ? (held?.kind === 'units' && held.uids.includes(id) ? held : { kind: 'units', uids: [id], from: toPlace(src!.dataset.from) ?? 'camp' }) : null;
       const target = e.target;
       down = { x: e.clientX, y: e.clientY, id: e.pointerId, pick: p, dragging: false, long: false,
         press: e.pointerType === 'mouse' ? 0 : window.setTimeout(() => { if (down && !down.dragging) { down.long = true; muteClick.current = true; tipFrom(target, true); } }, 380) };
@@ -133,8 +141,8 @@ export function Match({ c, onExit }: { c: MatchController; onExit: () => void })
       setDrag(null);
       if (e.type === 'pointercancel') return setPick(null);
       const hit = document.elementFromPoint(e.clientX, e.clientY);
-      const unit = hit?.closest<HTMLElement>('.board [data-uid]'), site = hit?.closest<HTMLElement>('[data-site]');
-      if (unit || site) live.current.choose(d.pick!, { uid: unit ? Number(unit.dataset.uid) : undefined, site: site ? Number(site.dataset.site) as SiteIndex : undefined });
+      const unit = hit?.closest<HTMLElement>('.board [data-uid]'), site = hit?.closest<HTMLElement>('[data-place]');
+      if (unit || site) live.current.choose(d.pick!, { uid: unit ? Number(unit.dataset.uid) : undefined, place: toPlace(site?.dataset.place) });
       else setPick(null);
     };
     const click = (e: MouseEvent) => { if (muteClick.current) { muteClick.current = false; e.stopPropagation(); e.preventDefault(); } };
@@ -158,7 +166,7 @@ export function Match({ c, onExit }: { c: MatchController; onExit: () => void })
       if (e.key === ' ') { e.preventDefault(); if (!e.repeat) { if (c.busy) c.skip(); else pass(); } }
       else if (e.key === 'Escape') { setPick(null); setTip(null); setTalk(false); }
       else if (n >= 1 && n <= 9) { const h = v.me.hand[n - 1]; if (h) { if (pick?.kind === 'card' && pick.uid === h.uid) setPick(null); else start({ kind: 'card', uid: h.uid }); } }
-      else if ('qwe'.includes(e.key.toLowerCase()) && e.key.length === 1) { if (pick) choose(pick, { site: 'qwe'.indexOf(e.key.toLowerCase()) as SiteIndex }); }
+      else if ('qwe'.includes(e.key.toLowerCase()) && e.key.length === 1) { if (pick || choosing) choose(pick, { place: PLACES['qwe'.indexOf(e.key.toLowerCase())] }); }
       else if (e.key === 'p') power();
       else if (e.key === 'Enter' && instant && !(e.target as Element).closest?.('button')) act(instant);
     };
@@ -166,33 +174,55 @@ export function Match({ c, onExit }: { c: MatchController; onExit: () => void })
     return () => removeEventListener('keydown', key);
   });
 
-  useFlip(root, `${SITES3.map(i => v.sites[i].units.map(r => r.map(u => u.uid).join()).join('/')).join('|')}#${v.me.hand.map(h => h.uid).join()}`);
+  useFlip(root, `${PLACES.map(p => ([0, 1] as const).map(s => viewUnits(v, s, p).map(u => u.uid).join()).join('/')).join('|')}#${v.me.hand.map(h => h.uid).join()}`);
 
   const clickUnit = (u: UnitInst, e: MouseEvent) => {
-    if (pick && !(pick.kind === 'unit' && pick.uid === u.uid)) return choose(pick, { uid: u.uid });
-    if (pick) return setPick(null);
-    const p: Pick = { kind: 'unit', uid: u.uid };
-    if (u.owner === v.seat && matching(legal, p).length) return void start(p);
-    if (u.owner === v.seat && can) c.say(whyNot(v, p) ?? '');
+    if (dividing) { if (!okUnits.has(u.uid)) return refuse('Choose the enemies in the order they should take damage.'); const o = [...order, u.uid]; return o.length === viewUnits(v, u.owner, dividing.site).length ? act({ type: 'assign', order: o }) : setOrder(o); }
+    if (choosing) return choose(null, { uid: u.uid });
+    const place = findUnit(v, u.uid)!.place, movable = legal.some(a => a.type === 'move' && a.units[0] === u.uid);
+    if (pick?.kind === 'units' && u.owner === v.seat && place === pick.from) { // add to or take from the group
+      const uids = pick.uids.includes(u.uid) ? pick.uids.filter(x => x !== u.uid) : movable ? [...pick.uids, u.uid] : pick.uids;
+      return setPick(uids.length ? { ...pick, uids } : null);
+    }
+    if (pick) return choose(pick, { uid: u.uid });
+    if (u.owner === v.seat && movable) return void start({ kind: 'units', uids: [u.uid], from: place });
+    if (u.owner === v.seat && can) c.say(whyNot(v, { kind: 'units', uids: [u.uid], from: place }));
     tipFrom(e.currentTarget as Element, true);
   };
-  const clickHand = (uid: number, e: MouseEvent) => {
+  const clickCard = (uid: number, e: MouseEvent) => {
     if (pick?.kind === 'card' && pick.uid === uid) return setPick(null);
     if (!start({ kind: 'card', uid })) tipFrom(e.currentTarget as Element, true);
   };
+  const clickTool = (t: ToolInst, e: MouseEvent) => {
+    const use = legal.find(a => a.type === 'play' && a.card === t.uid);
+    if (use) return act(use);
+    if (!start({ kind: 'tool', uid: t.uid })) tipFrom(e.currentTarget as Element, true);
+  };
 
   const foeSeat: Seat = v.seat === 0 ? 1 : 0;
-  const pickedCard = pick?.kind === 'card' ? CARD[v.me.hand.find(h => h.uid === pick.uid)?.def ?? ''] : undefined;
-  const pickedUnit = pick?.kind === 'unit' ? findUnit(v, pick.uid)?.unit : undefined;
-  const pickedDef = pickedCard ?? (pickedUnit && CARD[pickedUnit.def]);
+  const pickedDef = pick?.kind === 'card' || pick?.kind === 'tool' ? CARD[cardOf(v, pick.uid) ?? ''] : pick?.kind === 'units' ? CARD[findUnit(v, pick.uids[0])?.unit.def ?? ''] : undefined;
+  const item = choosing && v.pending?.kind === 'target' ? v.stack.find(i => v.pending?.kind === 'target' && i.id === v.pending.item) : undefined;
   const myPower = WARDEN[v.me.warden], over = v.phase === 'over' && !c.busy;
-  const dusk = c.busy && c.clash !== null;
-  const turn = v.phase !== 'action' || dusk ? 'none' : v.active === v.seat ? 'me' : 'foe';
-  const endsDay = v.passes === 1 && turn === 'me';
+  const turn = v.phase !== 'day' ? 'none' : v.active === v.seat ? 'me' : 'foe';
+  const canEager = pick?.kind === 'card' && !pick.eager && matching(legal, { kind: 'card', uid: pick.uid, eager: true }).length > 0;
+  const canBury = pick?.kind === 'card' && !pick.bury && matching(legal, { kind: 'card', uid: pick.uid, bury: true }).length > 0;
+  const hand = [...(v.me.companion ? [{ ...v.me.companion, own: true }] : []), ...v.me.hand.map(h => ({ ...h, own: false }))];
+  const line = (seat: Seat, place: Place) => {
+    const units = viewUnits(v, seat, place), mine = seat === v.seat, tools = place === 'camp' ? (mine ? v.me : v.foe).tools : [];
+    return (
+      <div class={`line ${mine ? 'me' : 'foe'}`} data-n={units.length + tools.length}>
+        {units.map(u => <Unit key={u.uid} u={u} c={c} power={pw(u)} keys={(['guard', 'lag', 'roam', 'charge', 'brace', 'wary'] as const).filter(k => keywordOf(state, u, place, k))} place={place} mine={mine}
+          picked={pick?.kind === 'units' && pick.uids.includes(u.uid)} rank={order.indexOf(u.uid) + 1} ok={okUnits.has(u.uid)} movable={!pick && mine && legal.some(a => a.type === 'move' && a.units[0] === u.uid)} onClick={e => { e.stopPropagation(); clickUnit(u, e); }} />)}
+        {tools.map(t => <button key={t.uid} class={`tool-chip o-${CARD[t.def].order} ${t.spent ? 'spent' : ''} ${pick?.kind === 'tool' && pick.uid === t.uid ? 'picked' : ''}`} data-tip={`def:${t.def}`} data-drag={mine ? `tool:${t.uid}` : undefined} aria-label={`${defName(t.def)}, tool`} onClick={e => { e.stopPropagation(); if (mine) clickTool(t, e); else tipFrom(e.currentTarget, true); }}>
+          <img src={cardArt(t.def, CARD[t.def].motif, CARD[t.def].order)} alt="" draggable={false} /><span>{defName(t.def)}</span></button>)}
+        {!units.length && !tools.length && <span class="empty">{mine && okPlaces.has(place) ? 'Here' : ''}</span>}
+      </div>);
+  };
+  const pickPlace = (place: Place) => { if (pick || choosing) choose(pick, { place }); };
 
   return (
     <div class={`match turn-${turn} ${pick ? 'picking' : ''} ${c.busy ? 'busy' : ''}`} ref={root} onPointerDownCapture={() => { if (c.busy) c.skip(); }}>
-      <Moor round={v.round} />
+      <Moor round={Math.ceil(v.turn / 2)} />
 
       <header class={`bar foe-bar ${turn === 'foe' ? 'acting' : ''}`}>
         <div class="who" data-tip={`warden:${v.foe.warden}`} tabIndex={0} role="button" aria-label={`${v.foe.name}, ${WARDEN[v.foe.warden]?.name}`} onClick={e => tipFrom(e.currentTarget, true)}>
@@ -202,16 +232,12 @@ export function Match({ c, onExit }: { c: MatchController; onExit: () => void })
         </div>
         {c.emotes.foe && <div class="bubble">{EMOTES[c.emotes.foe]}</div>}
         <div class="tally">
-          <span class="chip" title="Embers"><Icon name="ember" />{v.foe.embers}</span>
+          <Wicks p={v.foe} />
           <span class="chip" title="Cards in hand"><Icon name="cards" />{v.foe.handCount}</span>
           <span class="chip" title="Cards left in deck"><Icon name="deck" />{v.foe.deckCount}</span>
         </div>
         <LightTrack who="foe" n={v.foe.light} name={v.foe.name} bump={c.bump === 'foe'} />
-        <div class="round" title={`Initiative: ${v.first === v.seat ? 'you lead' : `${v.foe.name} leads`} this round`}>
-          <b>Round {Math.max(1, v.round)}<i>/{RULES.lastRound}</i></b>
-          <small><Icon name="light" />{lightValue(Math.max(1, v.round))} per cairn</small>
-          <small class="lead"><Icon name="lead" />{v.first === v.seat ? 'You lead' : 'They lead'}</small>
-        </div>
+        <div class="round"><b>Turn {Math.max(1, v.turn)}</b><small>{v.turnSeat === v.seat ? 'Yours' : 'Theirs'}</small></div>
         <nav class="tools">
           <button class="icon-btn" aria-label="Event log" title="Event log" onClick={() => setSheet('log')}><Icon name="log" /></button>
           <button class="icon-btn" aria-label="How to play" title="How to play" onClick={() => setSheet('rules')}><Icon name="book" /></button>
@@ -221,35 +247,32 @@ export function Match({ c, onExit }: { c: MatchController; onExit: () => void })
       </header>
 
       <main class="board">
-        {SITES3.map(i => {
-          const s = v.sites[i], def = SITE[s.def], f = forecast?.[i];
-          const mine = s.units[v.seat], foes = s.units[foeSeat];
-          const lit = f ? (f.holder === null ? null : f.holder === v.seat ? 'me' : 'foe') : null;
-          const sum = (l: UnitInst[]) => l.reduce((t, u) => t + effectivePower(u), 0);
-          const line = (units: UnitInst[], who: 'me' | 'foe') => (
-            <div class={`line ${who}`} data-n={units.length}>
-              {units.map(u => <Unit key={u.uid} u={u} c={c} doomed={doomed.has(u.uid)} mine={who === 'me'} picked={pick?.kind === 'unit' && pick.uid === u.uid}
-                ok={okUnits.has(u.uid)} movable={!pick && who === 'me' && legal.some(a => a.type === 'move' && a.unit === u.uid)} onClick={e => { e.stopPropagation(); clickUnit(u, e); }} />)}
-              {who === 'me' && pickedCard && pick?.kind === 'card' && pick.site === i && <div class="unit placing"><img src={cardArt(pickedCard.id, pickedCard.motif, pickedCard.order)} alt="" /></div>}
-              {!units.length && !(pick?.kind === 'card' && pick.site === i) && <span class="empty">{who === 'me' ? (okSites.has(i) ? 'Place here' : '') : ''}</span>}
-            </div>);
+        <section class={`lane camp ${okPlaces.has('camp') ? 'ok' : ''}`} data-place="camp" aria-label="Camps and stack" onClick={() => pickPlace('camp')}>
+          {line(foeSeat, 'camp')}
+          <div class="site stack" aria-live="polite">
+            {v.stack.length ? <ol>{v.stack.slice().reverse().map((i, n) => <Item key={i.id} i={i} v={v} top={n === 0} ok={okItems.has(i.id)} onClick={e => { if (okItems.has(i.id)) { e.stopPropagation(); choose(pick, { item: i.id }); } }} />)}</ol>
+              : <div class="site-text"><h3>Camps</h3><p>{v.standoff ? `Standoff at ${SITE[v.sites[v.standoff.site].def]?.name}: quick cards work now.` : 'Units wake here. Cards waiting to take effect are shown in this space.'}</p></div>}
+          </div>
+          {line(v.seat, 'camp')}
+        </section>
+        {SITES2.map(i => {
+          const s = v.sites[i], def = SITE[s.def], lit = s.holder === null ? null : s.holder === v.seat ? 'me' : 'foe', b = s.buried, open = v.standoff?.site === i;
+          const digs = !!b?.card && legal.some(a => a.type === 'play' && a.card === b.card!.uid);
           return (
-            <section key={i} class={`lane ${okSites.has(i) ? 'ok' : ''} ${c.clash === i ? 'clashing' : ''} ${c.clash !== null && c.clash !== i ? 'aside' : ''}`} data-site={i} aria-label={def?.name}
-              onClick={() => { if (pick) choose(pick, { site: i }); }}>
-              {line(foes, 'foe')}
+            <section key={i} class={`lane ${okPlaces.has(i) ? 'ok' : ''} ${open || c.clash === i ? 'clashing' : ''}`} data-site={i} data-place={i} aria-label={def?.name} onClick={() => pickPlace(i)}>
+              {line(foeSeat, i)}
               <div class={`site held-${lit ?? 'none'}`} data-tip={`site:${i}`}>
                 <Cairn lit={lit} />
                 <div class="site-text">
                   <h3>{def?.name ?? ''}</h3>
                   <p>{def && <RulesText text={def.text} />}</p>
-                  <div class="forecast" aria-live="off">
-                    {f ? (mine.length || foes.length ? (lit === 'me' ? 'You would hold it' : lit === 'foe' ? 'They would hold it' : 'Nobody would hold it') : 'Unlit') : ''}
-                  </div>
+                  <div class="forecast">{open ? 'Standoff' : lit === 'me' ? 'You hold it' : lit === 'foe' ? 'They hold it' : 'Unlit'}{s.scored[v.seat] ? ' · you scored it this turn' : ''}</div>
                 </div>
-                <div class="sums" title="Total power now: theirs above, yours below"><span class="sum-foe">{sum(foes)}</span><span class="sum-me">{sum(mine)}</span></div>
-                {okSites.has(i) && <button class="site-pick" aria-label={`Choose ${def?.name}`} onClick={e => { e.stopPropagation(); if (pick) choose(pick, { site: i }); }}>Choose</button>}
+                <div class="sums" title="Power standing here: theirs above, yours below"><span class="sum-foe">{strikeTotal(state, foeSeat, i)}</span><span class="sum-me">{strikeTotal(state, v.seat, i)}</span></div>
+                {b && <button class={`buried ${b.seat === v.seat ? 'me' : 'foe'} ${digs ? 'ready' : ''}`} data-tip={b.card ? `def:${b.card.def}` : undefined} aria-label={b.card ? `Buried: ${defName(b.card.def)}` : 'A card is buried here'} onClick={e => { e.stopPropagation(); if (b.card) clickCard(b.card.uid, e); else c.say('They buried a card here. It can appear at any moment.'); }}><Icon name="bury" />{b.card ? defName(b.card.def) : 'Buried'}</button>}
+                {okPlaces.has(i) && <button class="site-pick" aria-label={`Choose ${def?.name}`} onClick={e => { e.stopPropagation(); pickPlace(i); }}>Choose</button>}
               </div>
-              {line(mine, 'me')}
+              {line(v.seat, i)}
             </section>);
         })}
       </main>
@@ -263,34 +286,40 @@ export function Match({ c, onExit }: { c: MatchController; onExit: () => void })
           {c.emotes.me && <div class="bubble">{EMOTES[c.emotes.me]}</div>}
           <LightTrack who="me" n={v.me.light} name="You" bump={c.bump === 'me'} />
           <div class="tally">
-            <span class="chip big" title="Your embers"><Icon name="ember" />{v.me.embers}<i>embers</i></span>
+            <Wicks p={v.me} onUse={can && !v.pending ? (wick, give) => act({ type: 'wick', wick, give }) : undefined} />
             <span class="chip" title="Cards left in your deck"><Icon name="deck" />{v.me.deckCount}</span>
             <button class="icon-btn" aria-label="Say something" aria-expanded={talk} onClick={() => setTalk(!talk)}><Icon name="talk" /></button>
           </div>
           {talk && <div class="talk">{(Object.keys(EMOTES) as EmoteId[]).map(id => <button key={id} onClick={() => { c.conn.emote(id); setTalk(false); }}>{EMOTES[id]}</button>)}</div>}
         </div>
-        <div class={`hand n${v.me.hand.length}`} style={{ '--n': v.me.hand.length }}>
-          {v.me.hand.map((h, i) => {
+        <div class={`hand n${hand.length}`} style={{ '--n': hand.length }}>
+          {hand.map((h, i) => {
             const def = CARD[h.def];
             if (!def) return null;
-            const playable = legal.some(a => a.type === 'play' && a.card === h.uid), picked = pick?.kind === 'card' && pick.uid === h.uid;
-            return <button key={h.uid} class={`hand-card ${playable ? 'playable' : ''} ${picked ? 'picked' : ''} ${picked && drag ? 'lifted' : ''}`} style={{ '--i': i }} data-flip={`h${h.uid}`} data-drag={`card:${h.uid}`} data-tip={`hand:${h.uid}`}
-              aria-pressed={picked} aria-label={`${def.name}, cost ${def.cost}${def.type === 'unit' ? `, ${def.power} power, ${def.health} health` : ', rite'}. ${def.text}`} onClick={e => clickHand(h.uid, e)}>
-              <CardFace def={def} dim={turn === 'me' && !c.busy && !playable} />{i < 9 && <kbd>{i + 1}</kbd>}
+            const playable = legal.some(a => (a.type === 'play' || a.type === 'bury') && a.card === h.uid), picked = pick?.kind === 'card' && pick.uid === h.uid, key = i - (v.me.companion ? 1 : 0);
+            return <button key={h.uid} class={`hand-card ${h.own ? 'companion' : ''} ${playable ? 'playable' : ''} ${picked ? 'picked' : ''} ${picked && drag ? 'lifted' : ''}`} style={{ '--i': i }} data-flip={`h${h.uid}`} data-drag={`card:${h.uid}`} data-tip={`hand:${h.uid}`}
+              aria-pressed={picked} aria-label={`${h.own ? 'Companion: ' : ''}${def.name}, cost ${def.cost}${def.type === 'unit' ? `, ${def.power} power` : `, ${def.type}`}. ${def.text}`} onClick={e => clickCard(h.uid, e)}>
+              <CardFace def={def} dim={turn === 'me' && !c.busy && !playable} />{h.own ? <kbd>Companion</kbd> : key < 9 && <kbd>{key + 1}</kbd>}
             </button>;
           })}
-          {!v.me.hand.length && v.phase === 'action' && <span class="empty">Your hand is empty. You draw {RULES.drawPerRound} at dawn.</span>}
+          {!hand.length && v.phase === 'day' && <span class="empty">Your hand is empty. You draw {RULES.drawPerTurn} each turn.</span>}
         </div>
         <div class="controls">
-          <div class="turn"><b>{dusk ? 'Dusk' : turn === 'me' ? 'Your turn' : turn === 'foe' ? 'Their turn' : v.phase === 'over' ? 'Game over' : 'Opening hands'}</b><Clock deadline={c.deadline} running={v.phase !== 'over'} mine={turn === 'me'} /></div>
-          <button class={`btn power o-${myPower.order} ${pick?.kind === 'power' ? 'on' : ''}`} data-tip={`warden:${v.me.warden}`} aria-disabled={!legal.some(a => a.type === 'power')} onClick={power}>
+          <div class="turn"><b>{say.title}</b><Clock deadline={c.deadline} running={v.phase !== 'over'} mine={turn === 'me'} /></div>
+          <button class={`btn power o-${myPower.orders[0]} ${v.me.wardenSpent ? 'spent' : ''} ${pick?.kind === 'power' ? 'on' : ''}`} data-tip={`warden:${v.me.warden}`} aria-disabled={!legal.some(a => a.type === 'power')} onClick={power}>
             <span>{myPower.power.name}</span><span class="mini-cost"><Icon name="ember" />{myPower.power.cost}</span></button>
-          <button class={`btn pass ${endsDay ? 'ends' : ''}`} aria-disabled={!can} onClick={pass}><span>Pass</span><small>{endsDay ? 'starts dusk' : 'both pass: dusk'}</small></button>
-          {pick && <div class="prompt" role="status">
-            <span><b>{pick.kind === 'power' ? myPower.power.name : pickedDef?.name}</b><em>{promptFor(v, pick)}</em>
-              <span class="prompt-text">{pick.kind === 'power' ? myPower.power.text : pickedDef && <RulesText text={pickedDef.text} />}</span></span>
-            {instant && <button class="btn small go" onClick={() => act(instant)}>Play</button>}
-            <button class="btn small" onClick={() => setPick(null)}>Cancel</button></div>}
+          <button class={`btn pass ${can && legal.length === 1 ? 'ends' : ''}`} aria-disabled={!can || !!v.pending} onClick={pass}><span>{say.pass || 'Wait'}</span></button>
+          {(item || dividing) && <div class="prompt" role="status"><span><b>{item ? defName(item.def) : `Divide ${dividing!.total} damage`}</b><em>{item ? 'Choose a target on the board.' : 'Click enemies in the order they take it. Guard first, lag last.'}</em>
+            {item && <span class="prompt-text"><RulesText text={CARD[item.def]?.text ?? ''} /></span>}</span>
+            {dividing && <button class="btn small go" onClick={() => act({ type: 'assign', order: defaultOrder(state, foeSeat, dividing.site) })}>Weakest first</button>}</div>}
+          {pick && !item && !dividing && <div class="prompt" role="status">
+            <span><b>{pick.kind === 'power' ? myPower.power.name : pick.kind === 'units' && pick.uids.length > 1 ? `${pick.uids.length} units` : pickedDef?.name}</b><em>{promptFor(v, pick)}</em>
+              {pick.kind !== 'units' && <span class="prompt-text"><RulesText text={pick.kind === 'power' ? myPower.power.text : pickedDef?.text ?? ''} /></span>}</span>
+            <span class="prompt-row">
+              {instant && <button class="btn small go" onClick={() => act(instant)}>Play</button>}
+              {canEager && <button class="btn small" title="Pay 1 ember and 1 glint more to arrive ready" onClick={() => setPick({ kind: 'card', uid: pick.uid, eager: true })}>Eager</button>}
+              {canBury && <button class="btn small" title="Pay 1 glint to put it face down" onClick={() => setPick({ kind: 'card', uid: pick.uid, bury: true })}>Bury</button>}
+              <button class="btn small" onClick={() => setPick(null)}>Cancel</button></span></div>}
         </div>
       </footer>
 
@@ -316,28 +345,40 @@ export function Match({ c, onExit }: { c: MatchController; onExit: () => void })
   );
 }
 
-function Unit({ u, c, doomed, mine, picked, ok, movable, onClick }: { u: UnitInst; c: MatchController; doomed: boolean; mine: boolean; picked: boolean; ok: boolean; movable: boolean; onClick: (e: MouseEvent) => void }) {
+function Unit({ u, c, power, keys, place, mine, picked, rank, ok, movable, onClick }: { u: UnitInst; c: MatchController; power: number; keys: string[]; place: Place; mine: boolean; picked: boolean; rank: number; ok: boolean; movable: boolean; onClick: (e: MouseEvent) => void }) {
   const def = CARD[u.def];
   if (!def) return null;
-  const pw = effectivePower(u), pops = c.pops.filter(p => p.uid === u.uid).slice(-3);
+  const pops = c.pops.filter(p => p.uid === u.uid).slice(-3);
   return (
-    <button class={`unit o-${def.order} ${u.keywords.includes('guard') ? 'guard' : ''} ${picked ? 'picked' : ''} ${ok ? 'ok' : ''} ${movable ? 'movable' : ''} ${c.dying.has(u.uid) ? 'dying' : ''} ${c.shake.has(u.uid) ? 'shake' : ''} ${doomed ? 'doomed' : ''}`}
-      data-uid={u.uid} data-flip={`u${u.uid}`} data-tip={`unit:${u.uid}`} data-drag={mine ? `unit:${u.uid}` : undefined} onClick={onClick}
-      aria-label={`${def.name}, ${mine ? 'yours' : 'enemy'}, ${pw} power, ${u.health} of ${u.maxHealth} health${u.keywords.length ? ', ' + u.keywords.join(', ') : ''}${doomed ? ', would die at dusk' : ''}`}>
+    <button class={`unit o-${def.order} ${keys.includes('guard') ? 'guard' : ''} ${u.spent ? 'spent' : ''} ${picked ? 'picked' : ''} ${ok ? 'ok' : ''} ${movable ? 'movable' : ''} ${c.dying.has(u.uid) ? 'dying' : ''} ${c.shake.has(u.uid) ? 'shake' : ''}`}
+      data-uid={u.uid} data-from={place} data-flip={`u${u.uid}`} data-tip={`unit:${u.uid}`} data-drag={mine ? `unit:${u.uid}` : undefined} onClick={onClick}
+      aria-label={`${def.name}, ${mine ? 'yours' : 'enemy'}, ${power} power${u.damage ? `, ${u.damage} damage` : ''}, ${u.spent ? 'spent' : 'ready'}${keys.length ? ', ' + keys.join(', ') : ''}${u.dazed ? ', dazed' : ''}`}>
       <span class="unit-in">
         <img src={cardArt(def.id, def.motif, def.order)} alt="" draggable={false} />
-        <span class="unit-keys">{u.keywords.map(k => (k === 'ward' && !u.wardUp ? null : <i key={k} class="uk"><Icon name={k} /></i>))}</span>
-        {doomed && <i class="doom"><Icon name="skull" /></i>}
+        <span class="unit-keys">{keys.map(k => <i key={k} class="uk"><Icon name={k} /></i>)}</span>
+        <span class="unit-flags">{u.notch && <i class="notch" title="Notched">+1</i>}{u.tools.map(t => <i key={t.uid} title={defName(t.def)}><Icon name="fit" /></i>)}{u.dazed && <i class="dazed" title="Dazed">z</i>}</span>
+        {rank > 0 && <i class="rank">{rank}</i>}
         <span class="unit-name">{def.name}</span>
-        <span class="unit-stats">
-          <b class={`stat stat-power ${pw > def.power! ? 'up' : pw < def.power! ? 'down' : ''}`}>{pw}</b>
-          <b class={`stat stat-health ${u.health < u.maxHealth ? 'down' : u.health > def.health! ? 'up' : ''}`}>{u.health}</b>
-        </span>
+        <span class="unit-stats"><b class={`stat stat-power ${power > def.power! ? 'up' : power < def.power! ? 'down' : ''}`}>{power}</b>{u.damage > 0 && <b class="stat stat-hurt">−{u.damage}</b>}</span>
       </span>
       {pops.map((p, i) => <span key={p.id} class={`pop ${p.tone}`} style={{ '--k': i }}>{p.text}</span>)}
     </button>
   );
 }
+function Item({ i, v, top, ok, onClick }: { i: StackItem; v: PlayerView; top: boolean; ok: boolean; onClick: (e: MouseEvent) => void }) {
+  const card = CARD[i.def], w = WARDEN[i.def], s = SITE[i.def], src = card ? cardArt(card.id, card.motif, card.order) : w ? blockArt(w.id, w.motif, w.orders[0]) : s ? blockArt(s.id, s.motif, 'wayfarer') : '';
+  return <li class={`item ${i.seat === v.seat ? 'me' : 'foe'} ${top ? 'top' : ''} ${ok ? 'ok' : ''}`} data-tip={card ? `def:${i.def}` : w ? `warden:${i.def}` : undefined} onClick={onClick}>
+    <img src={src} alt="" /><span><b>{defName(i.def)}</b><small>{itemLabel(i)}{i.targets[0] ? ` → ${targetName(v, i.targets[0])}` : ''}{top ? ' · next' : ''}</small></span></li>;
+}
+/** Wicks in play: lit ones are ready. Cards pay by themselves; clicking makes an ember by hand, right-click a glint. */
+function Wicks({ p, onUse }: { p: Pick2; onUse?: (uid: number, give: 'ember' | 'glint') => void }) {
+  const ready = p.wicks.filter(w => !w.spent).length, loose = Object.entries(p.glints).filter(([, n]) => n > 0);
+  return <span class="wicks" role="group" aria-label={`${ready} of ${p.wicks.length} wicks ready${p.embers ? `, ${p.embers} loose embers` : ''}`} title={onUse ? 'Wicks pay for cards by themselves. Click one for an ember, right-click for a glint.' : `${ready} of ${p.wicks.length} wicks ready`}>
+    <b>{ready}</b>{p.wicks.slice().sort((a, b) => a.order.localeCompare(b.order) || Number(a.spent) - Number(b.spent)).map(w => <button key={w.uid} class={`wick o-${w.order} ${w.spent ? 'spent' : ''}`} tabIndex={-1} aria-label={`${w.order} wick, ${w.spent ? 'spent' : 'ready'}`} disabled={!onUse}
+      onClick={() => !w.spent && onUse?.(w.uid, 'ember')} onContextMenu={e => { e.preventDefault(); onUse?.(w.uid, 'glint'); }} />)}
+    {p.embers > 0 && <i class="loose"><Icon name="ember" />{p.embers}</i>}{loose.map(([o, n]) => <i key={o} class="loose"><Marks n={n} order={o} /></i>)}</span>;
+}
+type Pick2 = PlayerView['me'] | PlayerView['foe'];
 
 function LightTrack({ who, n, name, bump }: { who: 'me' | 'foe'; n: number; name: string; bump: boolean }) {
   return (
@@ -403,16 +444,16 @@ function TipView({ tip, c }: { tip: Tip; c: MatchController }) {
   });
   let body = null;
   if (kind === 'warden') body = <WardenDetail id={id} />;
-  else if (kind === 'site') { const s = SITE[v.sites[Number(id)].def]; body = s && <div class="site-detail"><h3>{s.name}</h3><p><RulesText text={s.text} /></p><p class="soft">Whoever has more power standing here after the clash gains {lightValue(Math.max(1, v.round))} light this round.</p></div>; }
-  else if (kind === 'unit') { const f = findUnit(v, Number(id)); body = f && CARD[f.unit.def] && <CardDetail def={CARD[f.unit.def]} unit={f.unit} />; }
-  else { const h = v.me.hand.find(x => x.uid === Number(id)); body = h && CARD[h.def] && <CardDetail def={CARD[h.def]} />; }
+  else if (kind === 'site') { const s = SITE[v.sites[Number(id)].def]; body = s && <div class="site-detail"><h3>{s.name}</h3><p><RulesText text={s.text} /></p><p class="soft">Taking it gives {RULES.takeLight} light. Holding it at your dawn gives {RULES.holdLight}. It pays you once a turn at most.</p></div>; }
+  else if (kind === 'unit') { const f = findUnit(v, Number(id)); body = f && CARD[f.unit.def] && <CardDetail def={CARD[f.unit.def]} unit={f.unit} power={powerOf(stateFromView(v), f.unit, f.place)} />; }
+  else { const def = CARD[kind === 'def' ? id : cardOf(v, Number(id)) ?? '']; body = def && <CardDetail def={def} />; }
   return body ? <div class="tip" ref={ref}>{body}</div> : null;
 }
 
 function Mulligan({ c }: { c: MatchController }) {
   const v = c.view!;
   const [out, setOut] = useState<number[]>([]);
-  const flip = (uid: number) => setOut(o => (o.includes(uid) ? o.filter(x => x !== uid) : [...o, uid]));
+  const flip = (uid: number) => setOut(o => (o.includes(uid) ? o.filter(x => x !== uid) : o.length < RULES.mulliganMax ? [...o, uid] : [...o.slice(1), uid]));
   const done = v.me.mulliganed;
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
@@ -426,7 +467,7 @@ function Mulligan({ c }: { c: MatchController }) {
   return (
     <div class="veil low"><div class="mulligan" role="group" aria-label="Opening hand">
       <h2>{done ? 'Your opening hand' : 'Keep these cards?'}</h2>
-      <p>{done ? `Waiting for ${v.foe.name}…` : 'Choose any cards to replace. You do this once.'} {v.first === v.seat ? 'You lead the first round.' : `${v.foe.name} leads the first round.`} <Clock deadline={c.deadline} running mine={!done} /></p>
+      <p>{done ? `Waiting for ${v.foe.name}…` : `Choose up to ${RULES.mulliganMax} cards to replace. You do this once.`} {v.first === v.seat ? 'You go first.' : `${v.foe.name} goes first, so you kindle one more wick on your first turn.`} <Clock deadline={c.deadline} running mine={!done} /></p>
       <div class="mull-cards">{v.me.hand.map((h, i) => CARD[h.def] && <button key={h.uid} class={`mull-card ${out.includes(h.uid) ? 'out' : ''}`} disabled={done} aria-pressed={out.includes(h.uid)} onClick={() => flip(h.uid)}>
         <CardFace def={CARD[h.def]} size="big" />{out.includes(h.uid) && <span class="out-tag">Replace</span>}<kbd>{i + 1}</kbd></button>)}</div>
       {!done && <button class="btn go large" disabled={c.pending} onClick={() => c.act({ type: 'mulligan', cards: out })}>{out.length ? `Replace ${out.length} card${out.length > 1 ? 's' : ''}` : 'Keep all'}</button>}
@@ -434,15 +475,15 @@ function Mulligan({ c }: { c: MatchController }) {
   );
 }
 function GameOver({ c, onExit }: { c: MatchController; onExit: () => void }) {
-  const v = c.view!, won = v.winner === v.seat, draw = v.winner === 'draw';
+  const v = c.view!, won = v.winner === v.seat;
   const [hidden, hide] = useState(false);
-  const why = { light: won ? `You reached ${v.me.light} light.` : `${v.foe.name} reached ${v.foe.light} light.`, rounds: 'The last round is over.', concede: won ? `${v.foe.name} conceded.` : 'You conceded.', timeout: won ? `${v.foe.name} ran out of time.` : 'You ran out of time.' }[v.endReason ?? 'light'];
+  const why = { light: won ? `You reached ${v.me.light} light.` : `${v.foe.name} reached ${v.foe.light} light.`, concede: won ? `${v.foe.name} conceded.` : 'You conceded.', timeout: won ? `${v.foe.name} ran out of time.` : 'You ran out of time.' }[v.endReason ?? 'light'];
   const iAsked = c.rematch[v.seat], theyAsked = c.rematch[v.seat === 0 ? 1 : 0];
   if (hidden) return <button class="btn go reopen" onClick={() => hide(false)}>Show result</button>;
   return (
-    <div class="veil"><div class={`result ${won ? 'won' : draw ? 'drawn' : 'lost'}`} role="dialog" aria-modal="true" aria-label="Game over">
-      <Cairn lit={won ? 'me' : draw ? null : 'foe'} />
-      <h2>{draw ? 'The night is shared' : won ? 'The moor is yours' : `${v.foe.name} holds the moor`}</h2>
+    <div class="veil"><div class={`result ${won ? 'won' : 'lost'}`} role="dialog" aria-modal="true" aria-label="Game over">
+      <Cairn lit={won ? 'me' : 'foe'} />
+      <h2>{won ? 'The moor is yours' : `${v.foe.name} holds the moor`}</h2>
       <p>{why}</p>
       <div class="score"><span class="me"><small>You</small><b>{v.me.light}</b></span><span class="foe"><small>{v.foe.name}</small><b>{v.foe.light}</b></span></div>
       {theyAsked && !iAsked && !c.ended && <p class="ask">{v.foe.name} wants a rematch.</p>}
@@ -458,4 +499,4 @@ function Log({ c }: { c: MatchController }) {
   useEffect(() => { end.current?.scrollIntoView({ block: 'end' }); }, [c.log.length]);
   return <ol class="log">{c.log.map(l => <li key={l.id} class={`${l.who ?? 'both'} ${l.round ? 'new-round' : ''}`}>{l.text}</li>)}{!c.log.length && <li>Nothing yet.</li>}<div ref={end} /></ol>;
 }
-export { siteName };
+

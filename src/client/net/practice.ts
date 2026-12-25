@@ -1,6 +1,6 @@
 import type { Action, Deck, GameEvent, GameState } from '../../shared/types.ts';
 import type { EmoteId } from '../../shared/protocol.ts';
-import { applyAction, createGame, eventsFor, viewFor } from '../../shared/engine.ts';
+import { applyAction, createGame, defaultAction, eventsFor, viewFor } from '../../shared/engine.ts';
 import { chooseBotAction } from '../../shared/bot.ts';
 import { STARTER_DECKS } from '../../shared/decks.ts';
 import { WARDEN } from '../../shared/wardens.ts';
@@ -8,7 +8,7 @@ import type { ConnEvent, MatchConnection, Snapshot } from './connection.ts';
 
 export type BotLevel = 'easy' | 'normal';
 interface Saved { state: GameState; seq: number; level: BotLevel; deck: Deck; name: string; bot: Deck }
-const KEY = 'cairnlight.practice';
+const KEY = 'cairnlight.practice2';
 const load = (): Saved | null => { try { const s = JSON.parse(sessionStorage.getItem(KEY) ?? 'null') as Saved | null; return s?.state?.players && s.deck ? s : null; } catch { return null; } };
 export const savedPractice = (): boolean => { const s = load(); return !!s && s.state.phase !== 'over'; };
 export const clearPractice = () => { try { sessionStorage.removeItem(KEY); } catch { /* blocked */ } };
@@ -39,15 +39,15 @@ export class PracticeConnection implements MatchConnection {
     this.g.state = state; this.g.seq++;
     this.save(); this.emit(this.snap(events)); this.think();
   }
-  private botDue() { const s = this.g.state; return s.phase === 'mulligan' ? !s.players[1].mulliganed : s.phase === 'action' && s.active === 1; }
+  private botDue() { const s = this.g.state; return s.phase === 'mulligan' ? !s.players[1].mulliganed : s.phase === 'day' && s.active === 1; }
   private think() {
     clearTimeout(this.timer);
     if (!this.botDue()) return;
     this.timer = window.setTimeout(() => {
       if (!this.botDue()) return;
       let a: Action;
-      try { a = chooseBotAction(viewFor(this.g.state, 1), Math.random, this.g.level); } catch (e) { console.error(e); a = this.g.state.phase === 'mulligan' ? { type: 'mulligan', cards: [] } : { type: 'pass' }; }
-      try { this.apply(1, a); } catch (e) { console.error(e); this.apply(1, this.g.state.phase === 'mulligan' ? { type: 'mulligan', cards: [] } : { type: 'pass' }); }
+      try { a = chooseBotAction(viewFor(this.g.state, 1), Math.random, this.g.level); } catch (e) { console.error(e); a = defaultAction(this.g.state, 1); }
+      try { this.apply(1, a); } catch (e) { console.error(e); this.apply(1, defaultAction(this.g.state, 1)); }
     }, 700 + Math.random() * 900);
   }
   subscribe(f: (e: ConnEvent) => void) {
