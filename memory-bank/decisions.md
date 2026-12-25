@@ -8,3 +8,5 @@
 - 2026-12-24 On this machine IPv6 is broken: run npm with `NODE_OPTIONS=--dns-result-order=ipv4first`, otherwise it hangs. Never use bare `npx`/`npm exec` for a tool that is not installed: it waits for a prompt.
 - 2026-12-24 `npm run setup` must follow a first `npm install` on Node 18: npm skips rolldown's native binding there, and an npm script runs under the project's Node 22.
 - 2026-12-24 API limited to 60 requests/min per address through the `ratelimits` binding. Cloudflare advises against IP keys, but players are anonymous so there is no other key. Its docs do not state free-plan availability: if the first deploy rejects it, delete `ratelimits` from wrangler.jsonc (the code tolerates its absence).
+- 2026-12-25 Rules v2 (user's request): same mechanics as Riftbound 1v1, replacing alternating actions, three sites, health and dusk clashes. Reverses the 2026-12-24 "no reaction stack" and "later rounds give more light" choices. Names, cards, art and wording stay original; no card-for-card copies.
+- 2026-12-25 Git, local only. `main` holds version 1; rules v2 is built on branch `rules-v2` so `main` stays playable.

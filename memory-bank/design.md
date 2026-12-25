@@ -1,29 +1,70 @@
 # Cairnlight — game design (source of truth for rules)
-Original two-player battlefield card game. Two wardens light the cairns of a night moor.
-Original names, rules, text and art only: never import names, characters, card text, art or trade dress from another game.
+Original two-player card game about two wardens lighting cairns on a night moor.
+The rules system follows the same mechanics as Riftbound 1v1 (user's request, 2026-12-25). Everything else is ours: names, setting, wardens, cards, card effects as a set, art, wording. Never import names, characters, card text, card-for-card copies, art or trade dress.
 
-## Rules
-- Deck: 1 warden + exactly 30 cards, max 2 copies. Cards from the warden's order, ONE other order, and wayfarer (neutral).
-- Board: 3 cairns ("sites"), drawn at random from the site pool, each with its own rule. Max 4 units per side per site.
-- Start: draw 5, one mulligan of any number of cards. Neither side gets a bonus for going second (simulated: a +1 ember bonus gave the second player 68% wins).
-- **Dawn**: draw 2 (hand max 9, excess burns; empty deck: no draw, no penalty). Embers = min(round + 1, 9) + carried (up to 2 unspent embers carry over). Dawn effects.
-- **Day** (action phase): starting with the initiative holder, players alternate ONE action: play a card, move a unit, use the warden power (once a round), or pass. Passing does not lock you out; two passes in a row end the day.
-- Move: 1 ember, each unit once per round, not in the round it arrived. Swift: moves free, and may move the round it arrived.
-- **Dusk**: clash at each site left to right. Both sides strike at once: each unit deals its effective power, in line order, to the enemy line: guards first, then front to back; excess spills on to the next unit. Damage stays. Then dead units leave (Last Light effects), next site.
-- Then each site is held by whoever has more total effective power among survivors there (tie or empty: nobody). Holding gives light: rounds 1–3: 1, rounds 4–6: 2, rounds 7+: 3 per site.
-- 15 light at the end of a round wins (both: higher wins; equal: play on). After round 10 the higher light wins; equal is a draw.
-- Initiative swaps every round.
+## Deck
+- 1 warden (starts in play, never leaves), with two orders. All cards must fit those orders or be wayfarer.
+- Main deck: 40 or more cards, max 3 copies of a name. One of them is the **companion**: a unit tied to the warden, which starts set aside, face up, and may be played from there.
+- 12 **wicks** in the warden's orders, a separate deck.
+- 3 different cairns. One of the three is picked at random for each game; the two picks form the board.
+
+## Setup
+Draw 4. In turn order, swap up to 2 cards. Whoever goes second lights 1 extra wick on their first turn.
+
+## A turn (one player at a time)
+1. **Wake**: ready all your spent cards and wicks.
+2. **Dawn**: Dawn effects and fleeting deaths, then score each cairn you hold.
+3. **Kindle**: put 2 wicks from your wick deck into play, ready.
+4. **Draw** 1.
+5. **Day**: any number of actions, in any order, until you end the turn.
+6. **Dusk**: Dusk effects, then all damage heals, "this turn" effects end, unspent embers and glints are lost. They are also lost as the day begins.
+
+## Paying
+- **Embers** pay the number on a card: spend a ready wick for 1.
+- **Glints** pay the order marks on a card: put a wick, ready or spent, on the bottom of your wick deck for 1 glint of its order. One wick can give both, ember first.
+
+## Places and movement
+- Places: your **camp** and the two **cairns**. No limit on units in a place.
+- Units arrive spent, at your camp or a cairn you hold. Tools arrive ready, at camp.
+- Move in your day, with nothing waiting and no standoff: spend the unit. Camp to cairn or cairn to camp; cairn to cairn needs roam. Several units may move together to one destination.
+
+## Timing
+- Rites and abilities wait on the **stack**; the newest resolves first, once both players pass in a row. Units, tools and wick payments do not wait.
+- Plain cards: your own day, nothing waiting, no standoff.
+- **quick**: also during a standoff, on either player's turn.
+- **instant**: as quick, and also in answer to something waiting.
+- A target that has become illegal is skipped; the rest of the effect still happens.
+
+## Standoffs and clashes
+- Moving units to a cairn you do not hold starts a **standoff** there. The mover acts first; players alternate until both pass in a row.
+- If only one side has units there, that side takes the cairn. If both do, they **clash**.
+- Units have one number, **power**: the damage they deal and the damage that fells them. Attackers' and defenders' totals are dealt at once. Each side divides its total, felling one unit before going on to the next: guard first, lag last.
+- Afterwards all units heal. If defenders remain, surviving attackers go back to camp. If only attackers remain, they take the cairn. If nobody remains, nobody holds it.
+- You keep a cairn while you have units there.
+
+## Light (score)
+- **Take** a cairn: 1 light. **Hold** one at your dawn: 1 light. Each cairn pays you at most once a turn.
+- First to **8** light, and ahead, wins.
+- The winning light cannot come from taking a cairn unless you scored every cairn this turn; otherwise draw a card instead. Holding and card effects have no such limit.
+- Drawing from an empty deck: shuffle your discard into it, the opponent gains 1 light, then draw.
+
+## Buried cards
+In your day, pay 1 glint of any order to put a **bury** card face down at a cairn you hold, one per cairn. From the next turn it is instant and free, but must be played there and choose its targets there. Lose the cairn and the card is discarded.
+
+## Tools
+Stay at camp and work from there. A tool with **fit** may pay its fit cost to attach to your unit: it adds its power and text, moves with the unit, and returns to camp when the unit leaves play.
 
 ## Keywords
-guard: struck first. swift: see Move. ward: the first damage it takes is prevented entirely. pierce: its strikes hit the back of the enemy line first and ignore guard. regrow: fully heals at dawn.
-Trigger words in text: **Arrive** (when played from hand), **Last Light** (when it dies), **Dawn**, **Dusk** (just before clashes), **Hold** (when you gain light from its site).
+guard: must be felled first. lag: felled last. roam: may move cairn to cairn. charge N: +N power attacking. brace N: +N power defending. eager: pay 1 ember and 1 glint more to arrive ready. wary N: enemy rites and abilities cost N glints more per time they target it. fleeting: dies at your next dawn, before scoring. chorus: bonus if you played another card this turn. quick, instant, bury, fit: see above.
+Trigger words: **Arrive**, **Last Light** (dies), **Dawn**, **Dusk**, **Take**, **Hold**, **Attack**, **Defend**.
+A **notch** is a lasting +1 power; a unit carries at most one.
 
 ## Orders
-- kiln (vermilion): direct damage, temporary power, sacrifice health for tempo.
-- moss (green): growth, healing, wide and tall bodies.
-- tide (blue): movement, bounce, card draw, swift.
-- hush (plum): death triggers, drain, weakening, returning the fallen.
-- wayfarer (sand): plain solid bodies and utility.
+- kiln (vermilion): direct damage, temporary power, sacrifice for tempo.
+- moss (green): growth, notches, tall bodies, extra wicks.
+- tide (blue): movement, bounce, card draw, bury.
+- hush (plum): Last Light, weakening, returning the fallen.
+- wayfarer (sand): plain solid bodies and tools.
 
 ## Look
-Linocut / woodblock print: flat inks, rough edges, visible paper. Background is a misty moor whose sky darkens as rounds pass (dawn-grey → deep blue night), cairns glow when held. Not glossy, not gold-on-black fantasy.
+Linocut / woodblock print: flat inks, rough edges, visible paper. Background is a misty moor whose sky darkens as turns pass, cairns glow when held. Not glossy, not gold-on-black fantasy.
