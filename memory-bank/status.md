@@ -12,7 +12,6 @@ Next
 3. User: `npm exec -- wrangler login`, then OK to deploy (`npm run deploy`). Then run `scripts/online-test.ts <url>` on the real site; its many sockets may hit the 60/min limit.
 
 Known
-- Online suite: "strangers" timed out waiting for the queue sockets to close in 2 of 6 v2 runs (0 of 3 on v1). Lobby code is unchanged since v1. Both failures happened while browser automation was also running; cause not established.
 - Simplified: simultaneous triggers are ordered automatically; clash damage is divided by choosing an order of enemies; single games only.
 - Old v1 deck codes and running v1 matches are not compatible with v2.
 - Not tried by hand in the v2 client: bury, eager, tools, damage order, drag, keyboard, deck editing and import/export, a friend match.

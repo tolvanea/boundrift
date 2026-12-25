@@ -1,6 +1,7 @@
 /**
  * End-to-end check of the online server. Start `wrangler dev`, then:
  *   node --experimental-strip-types scripts/online-test.ts [baseUrl]          all scenarios except clocks
+ *   node --experimental-strip-types scripts/online-test.ts [baseUrl] --only=strangers   one scenario
  *   node --experimental-strip-types scripts/online-test.ts [baseUrl] --clock  timeouts; server needs `--var TEST_TURN_MS:1000`
  */
 import type { Action, Deck, PlayerView } from '../src/shared/types.ts';
@@ -73,7 +74,12 @@ class Conn {
   next(type: string, from = 0, ms?: number): Promise<Msg> {
     return this.until(type, () => this.msgs.slice(from).find((m) => m.type === type), ms);
   }
-  gone(ms?: number) { return this.until('close', () => this.closed, ms); }
+  /** Fully closed, code known. The local runtime holds a socket the server closed until its object has been idle for 10 s. */
+  gone(ms = 30_000) { return this.until('close', () => this.closed, ms); }
+  /** The server's close frame is here. Arrives at once, unlike `gone`. */
+  shut(ms?: number) { return this.until('close frame', () => this.ws.readyState >= WebSocket.CLOSING, ms); }
+  /** Closes from this side; the server must answer promptly. */
+  async leave(): Promise<boolean> { this.close(); return this.gone(3_000).then(() => true, () => false); }
   get snap(): Snapshot | undefined { return this.msgs.filter((m) => m.type === 'snapshot').at(-1) as Snapshot | undefined; }
   /** Sends something and returns the error it provokes. */
   async provoke(data: string | Uint8Array | object): Promise<Msg> {
@@ -284,10 +290,9 @@ async function strangers(): Promise<void> {
   const b = await q();
   const [ma, mb] = await Promise.all([a.next('matched'), b.next('matched')]);
   check('two strangers get the same room', ma.code === mb.code, [ma, mb]);
-  await Promise.all([a.gone(), b.gone()]);
+  await Promise.all([a.shut(), b.shut()]);
   const dead = await q();
-  dead.close();
-  await dead.gone();
+  check('the queue answers a player who leaves', await dead.leave());
   const late = await q();
   await sleep(300);
   check('a socket that left is not matched', !late.msgs.some((m) => m.type === 'matched'));
@@ -295,7 +300,7 @@ async function strangers(): Promise<void> {
   const [pa, pb] = await Promise.all([new Player(ma.code, 'Ann', STARTER_DECKS[0]).join(), new Player(mb.code, 'Bo', STARTER_DECKS[1]).join()]);
   const [ea, eb] = await Promise.all([pa, pb].map(async (p) => { await p.next('snapshot'); return p.autoplay(); }));
   check('matched strangers play a whole game', ea.view.phase === 'over' && ea.view.winner === eb.view.winner);
-  pa.close(); pb.close();
+  check('a room answers a player who closes', (await Promise.all([pa.leave(), pb.leave()])).every(Boolean));
 }
 
 async function clock(): Promise<void> {
@@ -321,6 +326,9 @@ async function noShow(): Promise<void> {
 
 const scenarios = args.includes('--clock') ? { clock, noShow } : { http, fullGame, reconnect, hostile, leaving, strangers };
 const started = Date.now();
-await Promise.all(Object.entries(scenarios).map(([name, run]) => run().catch((e: unknown) => check(`scenario ${name}`, false, e instanceof Error ? e.message : String(e)))));
+const only = args.find((a) => a.startsWith('--only='))?.slice(7);
+const chosen = Object.entries(scenarios).filter(([name]) => !only || name === only);
+if (!chosen.length) throw new Error(`no scenario called ${only}`);
+await Promise.all(chosen.map(([name, run]) => run().catch((e: unknown) => check(`scenario ${name}`, false, e instanceof Error ? e.message : String(e)))));
 console.log(failed ? `${failed} check(s) FAILED` : `all checks passed in ${((Date.now() - started) / 1000).toFixed(1)} s`);
 process.exit(failed ? 1 : 0);

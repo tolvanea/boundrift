@@ -17,3 +17,9 @@ export const CLOSE = { normal: 1000, policy: 1008, tooBig: 1009, retry: 1011, en
 export function upgradeResponse(client: WebSocket): Response {
   return new Response(null, { status: 101, webSocket: client } as ResponseInit);
 }
+
+/** Finishes the closing handshake a player started. Without it their socket hangs until this object goes idle. */
+export function answerClose(ws: WebSocket, code: number): void {
+  const sendable = code === 1000 || (code >= 3000 && code <= 4999); // the rest are reserved or may not be sent
+  try { ws.close(sendable ? code : CLOSE.normal); } catch { /* already closed */ }
+}

@@ -9,3 +9,4 @@
 - The worker reuses the engine's `parseAction`; a timeout plays `defaultAction`.
 - The client passes automatically when passing is the only option, or when the player's own card is on top of the stack (`controller.ts`). The engine keeps the strict priority rule.
 - Local extra servers for tests: `npm exec -- wrangler dev --port N --inspector-port M --persist-to <dir>`; stop them with `pkill -f <dir>`, killing the npm parent leaves workerd running.
+- Both Durable Objects answer a player's close (`answerClose`). The local runtime keeps a socket that the *server* closed until its object has been idle 10 s: tests use `shut()` for the close frame and `gone()` only when they need the code.

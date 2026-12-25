@@ -1,7 +1,7 @@
 import { DurableObject } from 'cloudflare:workers';
 import type { QueueMsg } from '../shared/protocol.ts';
 import { PING, PONG } from '../shared/protocol.ts';
-import { CLOSE, upgradeResponse } from './env.ts';
+import { CLOSE, answerClose, upgradeResponse } from './env.ts';
 import type { Env } from './env.ts';
 import { randomCode } from './validate.ts';
 
@@ -88,7 +88,7 @@ export class Lobby extends DurableObject<Env> {
   webSocketMessage(ws: WebSocket): void {
     ws.close(CLOSE.policy, 'nothing but ping is expected here');
   }
-  webSocketClose(ws: WebSocket): void { this.gone(ws); }
+  webSocketClose(ws: WebSocket, code: number): void { this.gone(ws); answerClose(ws, code); }
   webSocketError(ws: WebSocket): void { this.gone(ws); }
   private gone(ws: WebSocket): void {
     const info = ws.deserializeAttachment() as Waiting | null;

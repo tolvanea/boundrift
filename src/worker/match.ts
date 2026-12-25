@@ -4,7 +4,7 @@ import type { ServerMsg } from '../shared/protocol.ts';
 import { LIMITS, PING, PONG } from '../shared/protocol.ts';
 import { applyAction, createGame, eventsFor, forfeit, GameError, viewFor, defaultAction } from '../shared/engine.ts';
 import { validateDeck } from '../shared/decks.ts';
-import { CLOSE, upgradeResponse } from './env.ts';
+import { CLOSE, answerClose, upgradeResponse } from './env.ts';
 import type { Env } from './env.ts';
 import { Bucket, parseMessage, randomU32, secretShuffle } from './validate.ts';
 import type { ParsedMsg } from './validate.ts';
@@ -129,7 +129,7 @@ export class MatchRoom extends DurableObject<Env> {
     }
   }
 
-  webSocketClose(ws: WebSocket): void { this.dropped(ws); }
+  webSocketClose(ws: WebSocket, code: number): void { this.dropped(ws); answerClose(ws, code); }
   webSocketError(ws: WebSocket): void { this.dropped(ws); }
 
   private dropped(ws: WebSocket): void {
