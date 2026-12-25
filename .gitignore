@@ -3,3 +3,5 @@ dist/
 .wrangler/
 .dev.vars
 *.log
+# Riot-owned card scans and derived artwork are downloaded locally, never committed.
+public/cards/

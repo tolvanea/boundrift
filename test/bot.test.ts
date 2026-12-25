@@ -17,7 +17,7 @@ describe('bot', () => {
   };
   it('normal beats easy clearly', () => {
     let won = 0;
-    for (let seed = 1; seed <= 40; seed++) { const seat = (seed % 2) as Seat; if (duel(seed, seat === 0 ? ['normal', 'easy'] : ['easy', 'normal']).winner === seat) won++; }
-    expect(won).toBeGreaterThan(25);
+    for (let seed = 1; seed <= 100; seed++) { const seat = (seed % 2) as Seat; if (duel(seed, seat === 0 ? ['normal', 'easy'] : ['easy', 'normal']).winner === seat) won++; }
+    expect(won).toBeGreaterThan(65);
   }, 60_000);
 });

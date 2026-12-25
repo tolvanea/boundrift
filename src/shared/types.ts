@@ -1,8 +1,8 @@
-/** CONTRACT FILE. Rules engine data model (rules v2, see memory-bank/design.md). Change only via the orchestrator. */
+/** CONTRACT FILE. Official Riftbound engine data model (see memory-bank/design.md). Change only via the orchestrator. Internal ids are legacy identifiers; user-facing terminology is Riftbound. */
 export type Seat = 0 | 1;
 export type SiteIndex = 0 | 1;
 export type Place = 'camp' | SiteIndex;
-export type Order = 'kiln' | 'moss' | 'tide' | 'hush' | 'wayfarer'; // wayfarer = neutral
+export type Order = 'kiln' | 'moss' | 'tide' | 'hush' | 'body' | 'order' | 'wayfarer'; // internal ids; wayfarer = colorless
 export type WickOrder = Exclude<Order, 'wayfarer'>;
 export type Keyword = 'guard' | 'lag' | 'roam' | 'eager' | 'fleeting' | 'bury' | 'charge' | 'brace' | 'wary'
   | 'omen' | 'forage' | 'snatch' | 'deft' | 'pounce' | 'singular';
@@ -11,10 +11,10 @@ export type Keywords = Partial<Record<Keyword, number>>;
 export type Speed = 'plain' | 'quick' | 'instant';
 
 /** What must be picked. rite = a rite waiting on the stack; tool = any tool in play; mytool = one of yours that can be fitted; fallen = a unit card in your discard. */
-export type TargetSpec = 'none' | 'ally' | 'enemy' | 'unit' | 'site' | 'rite' | 'tool' | 'mytool' | 'fallen';
-export type Target = { kind: 'unit'; uid: number } | { kind: 'site'; site: SiteIndex } | { kind: 'item'; id: number }
+export type TargetSpec = 'none' | 'ally' | 'enemy' | 'unit' | 'site' | 'location' | 'rite' | 'tool' | 'mytool' | 'fallen';
+export type Target = { kind: 'unit'; uid: number } | { kind: 'site'; site: SiteIndex } | { kind: 'base'; seat: Seat } | { kind: 'item'; id: number }
   | { kind: 'tool'; uid: number } | { kind: 'card'; uid: number };
-/** Embers and glints of the card's own order. */
+/** Energy and domain Power costs. */
 export interface Fee { cost: number; marks: number }
 /** The choices for one run of an effect. */
 export interface Picks { mode?: number; targets?: Target[] }
@@ -22,11 +22,13 @@ export interface Picks { mode?: number; targets?: Target[] }
 export interface CardDef {
   id: string;               // kebab-case, stable
   name: string;
-  order: Order;
-  type: 'unit' | 'rite' | 'tool';
-  cost: number;             // embers
-  marks: number;            // glints of the card's own order (always 0 for wayfarer)
-  power?: number;           // units; for tools the bonus given while fitted
+  order: Order;              // primary domain used by the UI; domains lists the full identity
+  domains?: readonly WickOrder[]; // multi-domain cards; omitted for single-domain/colorless
+  universalPower?: boolean;  // [A]: Power of any domain pays this card's printed cost
+  type: 'unit' | 'rite' | 'tool'; // rite = spell, tool = gear/Equipment
+  cost: number;             // Energy
+  marks: number;            // domain Power (0 for colorless)
+  power?: number;           // units: Might; gear: Might bonus while attached
   keywords?: Keywords;      // for tools: given to the bearer
   speed: Speed;
   fit?: Fee;                // tools that can be attached
@@ -37,11 +39,14 @@ export interface CardDef {
   target: TargetSpec;       // rites: picked while playing; units: picked when Arrive goes on the stack
   also?: TargetSpec[];      // rites: further targets, all different
   upTo?: boolean;           // rites: the targets are optional
+  repeatTargets?: boolean;  // rites: the same unit may be chosen for separate damage instances
+  variableTargets?: 'units'; // rites: any number of units; allowGroup validates the whole set
   modes?: { text: string; target: TargetSpec }[]; // rites: choose one; replaces target
   may?: boolean;            // units: the trigger is optional
   keepsakeOf?: string;      // warden id: only in that warden's decks, 3 keepsakes in all
   companionOf?: string;     // warden id: may be that warden's companion
   motif: Motif;
+  code?: string;             // official Riftbound collector number
   token?: boolean;          // not collectible
 }
 /** Client owns an original SVG drawing for each motif. */
@@ -53,19 +58,19 @@ export type Motif =
   | 'lantern' | 'stone' | 'boot' | 'shield' | 'spear' | 'hound' | 'eye' | 'scroll';
 
 export interface WardenDef {
-  id: string; name: string; title: string; orders: [WickOrder, WickOrder];
-  power: { name: string; cost: number; marks: number; speed: Speed; text: string; target: TargetSpec }; // spends the warden
-  passive: { name: string; text: string };
+  id: string; name: string; title: string; code?: string; orders: [WickOrder, WickOrder];
+  power?: { name: string; cost: number; marks: number; speed: Speed; text: string; target: TargetSpec; chooseDomain?: boolean; adds?: 'spellPower' }; // exhausts the legend
+  passive?: { name: string; text: string };
   motif: Motif;
 }
-export interface SiteDef { id: string; name: string; text: string; motif: Motif }
+export interface SiteDef { id: string; name: string; text: string; motif: Motif; code?: string }
 
 export interface Deck {
-  name: string; warden: string;
-  companion: string;        // card id, not repeated in `cards`; counts towards its copy limit and the deck size
+  name: string; warden: string; // Champion Legend id
+  companion: string;        // Chosen Champion id, counted in deck size and its name's copy limit
   cards: string[];          // card ids, repeated for copies
-  wicks: Partial<Record<WickOrder, number>>; // adds up to RULES.wicks
-  sites: string[];          // 3 different site ids
+  wicks: Partial<Record<WickOrder, number>>; // rune domains, adds up to RULES.wicks
+  sites: string[];          // 3 different Battlefield ids
 }
 
 export interface CardInst { uid: number; def: string }
@@ -74,25 +79,26 @@ export interface ToolInst { uid: number; def: string; spent: boolean }
 export interface UnitInst {
   uid: number; def: string; owner: Seat;
   power: number;            // printed + lasting changes other than the notch
-  notch: boolean;           // +1 power, at most one
+  notch: number;            // Buff counters, +1 Might each; normally capped at one
   tempPower: number;        // this turn only
+  tempFloor: number;        // printed minimum for temporary Might changes, usually 0
   damage: number;           // falls when damage >= effective power (and >= 1)
   keywords: Keywords;       // printed and lasting
   tempKeywords: Keywords;   // this turn only
   tools: ToolInst[];        // fitted
-  spent: boolean;
-  stirred: boolean;
-  dazed: boolean;           // deals no clash damage this turn
+  spent: boolean;           // exhausted
+  stirred: boolean;         // Empowered
+  dazed: boolean;           // Stunned: assigns no combat damage this turn
 }
 export interface SiteState {
   def: string;
   holder: Seat | null;
   units: [UnitInst[], UnitInst[]];                 // by seat
-  buried: { seat: Seat; card: CardInst; turn: number } | null; // turn it was buried
+  buried: { seat: Seat; card: CardInst; turn: number } | null; // facedown card and the turn it was Hidden
   scored: [boolean, boolean];                      // already paid this seat this turn
 }
 
-/** Something waiting on the stack; the last one resolves first. */
+/** Something waiting on the Chain; the last one resolves first. */
 export interface StackItem {
   id: number; seat: Seat;
   kind: 'rite' | 'power' | 'trigger' | 'fit' | 'stir';
@@ -103,6 +109,7 @@ export interface StackItem {
   targets: Target[];
   onlyAt?: SiteIndex;       // played from buried: targets must be here
   mode?: number;
+  domain?: WickOrder;       // a [C] resource choice made by a multi-domain legend
   again?: Picks;            // echo was paid: the second run
   ebbed?: boolean;          // played from the discard: lost afterwards
   value?: number;           // forage
@@ -119,7 +126,7 @@ export type Pending =
   | { kind: 'order'; seat: Seat; items: number[] }                                 // own triggers in `arriving`: which happens first
   | { kind: 'may'; seat: Seat; item: number }                                      // use this trigger?
   | { kind: 'omen'; seat: Seat; card?: CardInst }                                  // top card, shown to its owner only: keep or put under the deck
-  | { kind: 'discard'; seat: Seat }                                                // choose a card to discard
+  | { kind: 'discard'; seat: Seat; remaining?: number; returnCard?: CardInst }      // choose; returnCard moves from Trash after the last discard
   | { kind: 'split'; seat: Seat; total: number; targets: number[] };               // divide damage, at least 1 each
 
 /** mover acts first; `passes` counts passes in a row while nothing is waiting. */
@@ -139,12 +146,16 @@ export interface PlayerState {
   name: string; warden: string; wardenSpent: boolean;
   companion: CardInst | null;                      // set aside, playable; null once played
   deck: CardInst[]; hand: CardInst[]; discard: CardInst[];
-  lost: CardInst[];                                // out of the game
-  lore: number;                                    // experience, never spent by the rules themselves
+  lost: CardInst[];                                // Banishment
+  lore: number;                                    // XP; Level checks it and some effects spend it
   wickDeck: WickInst[]; wicks: WickInst[];
-  camp: UnitInst[]; tools: ToolInst[];             // unfitted tools
-  embers: number; glints: Record<WickOrder, number>;
-  light: number; mulliganed: boolean;
+  camp: UnitInst[];                                // Base
+  tools: ToolInst[];                               // unattached gear in Base
+  embers: number;           // Energy
+  glints: Record<WickOrder, number>; // unrestricted domain Power
+  spellPower: Record<WickOrder, number>; // added Power restricted to playing spells
+  light: number;            // score / points
+  mulliganed: boolean;
   played: number;                                  // cards played this turn (chorus)
   once: string[];                                  // once-a-turn effects already used
 }
@@ -164,7 +175,7 @@ export interface GameState {
   rng: number; nextUid: number;
 }
 
-type Shared = Pick<PlayerState, 'name' | 'warden' | 'wardenSpent' | 'companion' | 'discard' | 'lost' | 'lore' | 'wicks' | 'camp' | 'tools' | 'embers' | 'glints' | 'light' | 'mulliganed' | 'played' | 'once'>
+type Shared = Pick<PlayerState, 'name' | 'warden' | 'wardenSpent' | 'companion' | 'discard' | 'lost' | 'lore' | 'wicks' | 'camp' | 'tools' | 'embers' | 'glints' | 'spellPower' | 'light' | 'mulliganed' | 'played' | 'once'>
   & { deckCount: number; wickDeckCount: number };
 /** A buried card's identity is known to its owner only. */
 export type SiteView = Omit<SiteState, 'buried'> & { buried: { seat: Seat; card: CardInst | null; turn: number } | null };
@@ -182,7 +193,7 @@ export type Action =
   | { type: 'play'; card: number; place?: Place; mode?: number; targets?: Target[]; again?: Picks; eager?: boolean } // hand, companion, buried card or ebb rite; `again` pays echo
   | { type: 'bury'; card: number; site: SiteIndex; pay: WickOrder }
   | { type: 'move'; units: number[]; to: Place }
-  | { type: 'power'; targets?: Target[] }
+  | { type: 'power'; targets?: Target[]; domain?: WickOrder }
   | { type: 'fit'; tool: number; unit: number }                       // from camp or from another of your units
   | { type: 'stir'; unit: number }
   | { type: 'choose'; target: Target | null }                          // answers pending 'target'; null turns it down, when allowed

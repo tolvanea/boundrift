@@ -1,24 +1,29 @@
 # Status (2026-12-25)
-Rules version 2 is built and playable locally on `main` (version 1 is commit `89e4cef`). The public repo is github.com/tolvanea/boundrift (WTFPL), linked from the start page. Not deployed.
+The exact Riftbound conversion is playable locally and committed on `main`. The public repo is github.com/tolvanea/boundrift. The conversion has not been pushed or deployed.
 
 Done
-- Engine v2 with full rules parity to Riftbound 1v1 (mechanics only; names, cards, art and wording are ours): two cairns, wicks, stack with priority, standoffs, clash, trigger ordering, every keyword. 92 cards (8 of them companions), 4 starter decks, bot. Rules in `design.md`.
-- Server uses the engine's parser and `defaultAction`; client has prompts for every choice, discard piles, deck builder with companion choice, rules page.
-- Four colour themes with a picker on the start page; dark Plum is the default.
-- Scenery: battlefield with lanes, rocks and bushes; a dry rune fountain on the title screen.
-- Simulation, 640 bot games: Hot Hands 43.3%, Slow Green 55.0%, Night Ferry 53.3%, Low Bell 48.3%; first player 58.8%; 15.2 turns.
+- Official branding and terminology throughout. The old original-only instruction is reversed in `AGENTS.md` and `decisions.md`; the rules source of truth is the current official Core Rules and gallery.
+- 93 collectible cards, 2 tokens, 5 Champion Legends, 10 Battlefields, 5 starters. All six domains, multi-domain cards, Chosen Champions, and Signature cards.
+- Exact implemented keywords and special behavior: multi-buff Lee Sin, Might floors, spell-only Power, repeated targets, variable groups, effect-driven movement, Trash recursion, Recruit creation, and battlefield auras/triggers.
+- Official local artwork: 220 WebP files in Git-ignored `public/cards/`. `npm run cards` obtains/refreshes them; `CARD_ASSETS.md` explains the workflow and licensing.
+- Deck builder, official full-card detail view, rules page, opening hand, practice board, and Daughter of the Void's domain-choice prompt checked in Chromium with no console errors.
+- Card bodies show a conditional ellipsis when their text overflows; resizing rechecks truncation, and untruncated cards have no marker.
+- The front-page Settings dialog contains theme colours and a saved card text-overlay choice with a live example. The default shows the complete printed card, including its original effect text; overlay mode uses cropped art and covers the bottom half with the name and rules.
+- Full-card mulligan containers use the official scan's exact 744:1039 ratio, removing the excess phone surround; the taller text-overlay layout is unchanged.
+- Hand hover previews are 20% larger (232→278px, capped for narrow screens). Deck-picker hover text explains each starter's strategy and shows its domains, card mix, Chosen Champion, rune count, and Battlefield count.
+- `npm run check`: typecheck, 123/123 tests across 8 files, and production build all clean. Tests include 70 full-pool random games and 100 bot matches.
+- Online worker suite: all checks passed in 13.5 s, including two full games, rematches, reconnects, security, and hidden-information redaction.
+- `npm run sim -- 10`: 250 games completed in 15.7 s. First player 58.4%; Kai’Sa Aggro 28.8% (small-sample balance issue only).
+- Random-deck generation and repeated-target selection no longer hang or grow as N^6.
+- OpenCode mobile preview opened at 390×844 CSS px for interactive user testing against the app on :8787.
 
 Next
-1. User: play it.
-2. Balance: first-player edge; Hot Hands is weakest.
-3. User: `npm exec -- wrangler login`, then OK to deploy (`npm run deploy`). Then run `scripts/online-test.ts <url>` on the real site; its many sockets may hit the 60/min limit.
+1. User: play the converted game.
+2. Optional later work: add more official cards only with exact engine behavior and tests. Kai'Sa, Evolutionary and Bandle Tree are currently excluded.
+3. User: `npm exec -- wrangler login`, then OK to deploy (`npm run deploy`). Afterwards run `scripts/online-test.ts <url>` on the real site.
 
 Known
-- On purpose: single games, two players, four orders.
-- Clash damage is divided by choosing an order of enemies.
-- Matches and practice games saved under older rules are dropped. v1 deck codes do not work.
-- Not tried by hand: bury, eager, deft and pounce prompts, damage order, drag, deck editing and import/export, a friend match.
-- Themes: question boxes, result screen and sheets were not looked at in the dark themes.
-- Never run on real Cloudflare. Untested: real phones, Safari, Firefox, reduced motion, sound by ear, windows wider than 1440px.
-- Bot looks one action ahead; it judges omen and discards by cost only. Balance tested only bot vs bot with starter decks.
-- Cheating audit: no illegal move gets through; the three small gaps it found are fixed.
+- Scope is deliberately 1v1 with the supported pool, not the complete Riftbound card catalog, multiplayer, teams, or best-of-three.
+- Riot images are intentionally absent from Git; a fresh checkout needs `npm run cards` before `npm run dev`.
+- The conversion commit is local only; no push or deployment has been performed.
+- Real Cloudflare, Safari, Firefox, real phones, reduced motion, and sound by ear remain untested.

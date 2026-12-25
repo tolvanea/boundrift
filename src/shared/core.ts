@@ -14,7 +14,7 @@ export const PLACES: readonly Place[] = ['camp', 0, 1];
 const copyUnit = (u: UnitInst): UnitInst => ({ ...u, keywords: { ...u.keywords }, tempKeywords: { ...u.tempKeywords }, tools: u.tools.map((t) => ({ ...t })) });
 const copyPlayer = (p: PlayerState): PlayerState => ({
   ...p, deck: p.deck.slice(), hand: p.hand.slice(), discard: p.discard.slice(), lost: p.lost.slice(), wickDeck: p.wickDeck.slice(), wicks: p.wicks.map((w) => ({ ...w })),
-  camp: p.camp.map(copyUnit), tools: p.tools.map((t) => ({ ...t })), glints: { ...p.glints }, once: p.once.slice(),
+  camp: p.camp.map(copyUnit), tools: p.tools.map((t) => ({ ...t })), glints: { ...p.glints }, spellPower: { ...p.spellPower }, once: p.once.slice(),
 });
 export const copySite = (s: SiteState): SiteState => ({ ...s, units: [s.units[0].map(copyUnit), s.units[1].map(copyUnit)], scored: [...s.scored], buried: s.buried && { ...s.buried } });
 const copyItem = (i: StackItem): StackItem => ({ ...i, targets: i.targets.slice(), ...(i.again ? { again: { ...i.again } } : {}) });
@@ -43,15 +43,18 @@ const auraOf = (s: Pick<GameState, 'players'>, u: UnitInst): { power?: number; k
 export function keywordOf(s: Board, u: UnitInst, place: Place, k: Keyword): number {
   let n = (u.keywords[k] ?? 0) + (u.tempKeywords[k] ?? 0) + (auraOf(s, u)?.keywords?.[k] ?? 0);
   for (const t of u.tools) n += CARD[t.def]?.keywords?.[k] ?? 0;
+  for (const seat of [0, 1] as const) for (const at of PLACES) for (const source of unitsAt(s, seat, at)) n += FX[source.def]?.auraFor?.(s, source, u, place)?.keywords?.[k] ?? 0;
   if (place !== 'camp') n += SITE_FX[s.sites[place].def]?.gives?.[k] ?? 0;
   return n + (WARDEN_FX[s.players[u.owner].warden]?.gives?.(u)?.[k] ?? 0);
 }
 /** Damage it deals and damage that fells it, with charge or brace while it takes part in a clash. */
 export function powerOf(s: Board, u: UnitInst, place: Place): number {
-  let n = u.power + u.tempPower + (u.notch ? 1 : 0) + (auraOf(s, u)?.power ?? 0);
+  let n = u.power + u.tempPower + u.notch + (auraOf(s, u)?.power ?? 0);
   for (const t of u.tools) n += CARD[t.def]?.power ?? 0;
+  for (const seat of [0, 1] as const) for (const at of PLACES) for (const source of unitsAt(s, seat, at)) n += FX[source.def]?.auraFor?.(s, source, u, place)?.power ?? 0;
+  if (place !== 'camp') n += SITE_FX[s.sites[place].def]?.power ?? 0;
   if (s.standoff?.clash && s.standoff.site === place) n += keywordOf(s, u, place, u.owner === s.standoff.mover ? 'charge' : 'brace');
-  return Math.max(0, n);
+  return Math.max(u.tempFloor, n);
 }
 /** Damage still needed to fell it; never less than 1. */
 export const toFell = (s: Board, u: UnitInst, place: Place): number => Math.max(1, powerOf(s, u, place) - u.damage);
@@ -70,10 +73,14 @@ export const strikeTotal = (s: Board, seat: Seat, site: SiteIndex): number => s.
 export const slotsOf = (d: CardDef, mode?: number): TargetSpec[] => (d.modes ? [d.modes[mode ?? 0]?.target ?? 'none'] : [d.target, ...(d.also ?? [])]).filter((x) => x !== 'none');
 /** What a stack item picks. */
 export function itemSlots(i: Pick<StackItem, 'kind' | 'def' | 'trigger'>, mode?: number): TargetSpec[] {
-  if (i.kind === 'power') return [WARDEN[i.def].power.target].filter((x) => x !== 'none');
+  if (i.kind === 'power') return [WARDEN[i.def].power!.target].filter((x) => x !== 'none');
   if (i.kind === 'fit' || i.trigger === 'snatch') return ['ally'];
   if (i.trigger === 'deft') return ['mytool'];
   if (i.kind === 'stir' || i.trigger === 'omen' || i.trigger === 'forage' || i.trigger === 'fade') return [];
+  const targeted = i.trigger && FX[i.def]?.targetOn?.[i.trigger];
+  if (targeted) return [targeted];
+  const siteTarget = SITE_FX[i.def]?.target;
+  if (siteTarget) return [siteTarget];
   return CARD[i.def] ? slotsOf(CARD[i.def], mode) : [];
 }
 export const sameTarget = (a: Target, b: Target): boolean => JSON.stringify(a) === JSON.stringify(b);
@@ -82,6 +89,7 @@ export type Source = Pick<StackItem, 'seat' | 'kind' | 'def' | 'source' | 'place
 export function targetsFor(s: GameState, src: Source, spec: TargetSpec): Target[] {
   const fx = src.kind === 'power' ? undefined : FX[src.def], out: Target[] = [];
   if (spec === 'site') return SITES2.filter((i) => src.onlyAt === undefined || i === src.onlyAt).map((site) => ({ kind: 'site', site }));
+  if (spec === 'location') return [{ kind: 'base', seat: other(src.seat) } as Target, ...SITES2.map((site) => ({ kind: 'site', site } as Target))];
   if (spec === 'rite') return s.stack.filter((i) => i.kind === 'rite' && i.id !== src.id && (fx?.allowItem?.(i) ?? true)).map((i) => ({ kind: 'item', id: i.id }));
   if (spec === 'none') return out;
   if (spec === 'fallen') return s.players[src.seat].discard.filter((c) => CARD[c.def]?.type === 'unit' && c.uid !== src.source && (fx?.allowCard?.(c) ?? true)).map((c) => ({ kind: 'card', uid: c.uid }));
@@ -96,7 +104,7 @@ export function targetsFor(s: GameState, src: Source, spec: TargetSpec): Target[
   for (const place of PLACES) for (const owner of [0, 1] as const) {
     if ((spec === 'ally' && owner !== src.seat) || (spec === 'enemy' && owner === src.seat) || (src.onlyAt !== undefined && place !== src.onlyAt)) continue;
     if (src.kind === 'power' && WARDEN_FX[src.def]?.atCairnOnly && place === 'camp') continue;
-    for (const u of unitsAt(s, owner, place)) if (fx?.allowUnit?.(s, src, u, place) ?? true) out.push({ kind: 'unit', uid: u.uid });
+    for (const u of unitsAt(s, owner, place)) if ((fx?.allowUnit ?? SITE_FX[src.def]?.allowUnit)?.(s, src, u, place) ?? true) out.push({ kind: 'unit', uid: u.uid });
   }
   return out;
 }
@@ -107,20 +115,23 @@ export const waryCost = (s: GameState, seat: Seat, targets: readonly Target[]): 
 }, 0);
 
 // ---------------------------------------------------------------- paying
-export interface Price { embers: number; marks: number; order: WickOrder | null; any: number }
-const ORDERS: readonly WickOrder[] = ['kiln', 'moss', 'tide', 'hush'];
+export interface Price { embers: number; marks: number; order: WickOrder | null; orders?: readonly WickOrder[]; any: number; purpose?: 'spell' | 'other' }
+const ORDERS: readonly WickOrder[] = ['kiln', 'moss', 'tide', 'hush', 'body', 'order'];
 /** What answering a trigger with this target costs: wary, or a deft unit's cheaper fitting. */
 export function choiceCost(s: GameState, i: StackItem, t: Target): Price {
   const fit = i.trigger === 'deft' && t.kind === 'tool' ? CARD[findTool(s, t.uid)?.tool.def ?? ''] : undefined;
-  return fit?.fit ? { embers: fit.fit.cost, marks: Math.max(0, fit.fit.marks - 1), order: fit.order === 'wayfarer' ? null : fit.order, any: 0 } : { embers: 0, marks: 0, order: null, any: waryCost(s, i.seat, [t]) };
+  return fit?.fit ? { embers: fit.fit.cost, marks: Math.max(0, fit.fit.marks - 1), order: fit.order === 'wayfarer' ? null : fit.order, orders: fit.domains, any: 0 } : { embers: 0, marks: 0, order: null, any: waryCost(s, i.seat, [t]) };
 }
 export const choicesFor = (s: GameState, i: StackItem): Target[] => targetsFor(s, i, i.needs!).filter((t) => canPay(s.players[i.seat], choiceCost(s, i, t)));
 /** May this trigger be turned down? Yes if its text says so, or if every target costs extra. */
 export const declinable = (s: GameState, i: StackItem): boolean => !!i.may || choicesFor(s, i).every((t) => choiceCost(s, i, t).any > 0);
+const priceOrders = (c: Price): readonly WickOrder[] => c.orders ?? (c.order ? [c.order] : ORDERS);
+const loosePower = (p: PlayerState, o: WickOrder, purpose: Price['purpose']): number => p.glints[o] + (purpose === 'spell' ? p.spellPower[o] : 0);
 export function canPay(p: PlayerState, c: Price): boolean {
   if (p.embers + p.wicks.filter((w) => !w.spent).length < c.embers) return false;
-  const own = c.order ? p.glints[c.order] + p.wicks.filter((w) => w.order === c.order).length : 0;
-  const all = ORDERS.reduce((n, o) => n + p.glints[o], 0) + p.wicks.length;
+  const allowed = priceOrders(c);
+  const own = allowed.reduce((n, o) => n + loosePower(p, o, c.purpose) + p.wicks.filter((w) => w.order === o).length, 0);
+  const all = ORDERS.reduce((n, o) => n + loosePower(p, o, c.purpose), 0) + p.wicks.length;
   return own >= c.marks && all >= c.marks + c.any;
 }
 
@@ -161,18 +172,48 @@ export class Game {
       this.events.push({ t: 'draw', seat, card });
     }
   }
-  /** The player chooses a card to discard. Must be the last thing an effect does. */
-  askDiscard(seat: Seat): void {
-    const h = this.s.players[seat].hand;
-    if (h.length === 1) this.discard(seat, h[0].uid);
-    else if (h.length) this.s.pending = { kind: 'discard', seat };
+  /** Put cards from the Main Deck into Trash, processing Burn Out whenever it runs out. */
+  burn(seat: Seat, n: number): void {
+    const p = this.s.players[seat];
+    for (let i = 0; i < n; i++) {
+      if (!p.deck.length) {
+        p.deck = p.discard; p.discard = [];
+        this.shuffle(p.deck);
+        this.events.push({ t: 'reshuffle', seat });
+        this.light(other(seat), 1, 'reshuffle');
+        if (this.checkWin()) return;
+      }
+      const card = p.deck.shift();
+      if (card) p.discard.push(card);
+    }
   }
-  discard(seat: Seat, uid: number): void {
+  /** Choose up to count cards, then finish one discard event. Must be the last thing an effect does. */
+  askDiscard(seat: Seat, count = 1, returnCard?: CardInst): void {
+    const h = this.s.players[seat].hand;
+    if (!h.length) return;
+    const remaining = Math.min(count, h.length);
+    if (h.length === 1) this.discard(seat, h[0].uid, true, returnCard);
+    else this.s.pending = { kind: 'discard', seat, remaining, ...(returnCard ? { returnCard } : {}) };
+  }
+  discard(seat: Seat, uid: number, finish = true, returnCard?: CardInst): void {
     const p = this.s.players[seat], card = p.hand.find((c) => c.uid === uid);
     if (!card) return;
     p.hand = p.hand.filter((c) => c !== card);
     p.discard.push(card);
     this.events.push({ t: 'discard', seat, uid, def: card.def });
+    if (finish) this.completeDiscard(seat, returnCard);
+  }
+  private completeDiscard(seat: Seat, returnCard?: CardInst): void {
+    const p = this.s.players[seat];
+    if (returnCard) {
+      const index = p.discard.findIndex(c => c.uid === returnCard.uid && c.def === returnCard.def);
+      if (index >= 0) {
+        const [back] = p.discard.splice(index, 1);
+        p.hand.push(back);
+        this.events.push({ t: 'bounce', uid: back.uid, def: back.def, seat });
+      }
+    }
+    for (const place of PLACES) for (const u of this.row(place, seat).slice()) if (FX[u.def]?.wakes === 'controllerDiscard') this.trigger('other', u, place);
   }
   /** Damage divided among the targets that are still there. Must be the last thing an effect does. */
   askSplit(seat: Seat, total: number, units: UnitInst[]): void {
@@ -209,29 +250,44 @@ export class Game {
     }
     this.events.push({ t: 'wick', seat, uid, give, order: w.order });
   }
-  /** Pays from what is loose first, then from wicks, keeping as many ready wicks as possible. The price must be payable. */
+  /** Loose resources first, then runes. Energy is always produced before a rune is recycled for Power. */
   pay(seat: Seat, c: Price): void {
-    const p = this.s.players[seat], short = Math.max(0, c.order ? c.marks - p.glints[c.order] : 0);
+    const p = this.s.players[seat], allowed = priceOrders(c);
     const count = (o: WickOrder): number => p.wicks.filter((w) => w.order === o).length;
-    while (p.embers < c.embers) {
-      const ready = p.wicks.filter((w) => !w.spent), spentOwn = p.wicks.filter((w) => w.spent && w.order === c.order).length;
-      const own = spentOwn < short ? ready.find((w) => w.order === c.order) : undefined;
-      this.useWick(seat, (own ?? ready.sort((a, b) => count(b.order) - count(a.order))[0]).uid, 'ember');
-    }
-    p.embers -= c.embers;
-    const give = (o: WickOrder | null): WickOrder => {
-      const l = p.wicks.filter((w) => !o || w.order === o).sort((a, b) => Number(b.spent) - Number(a.spent) || count(b.order) - count(a.order));
-      this.useWick(seat, l[0].uid, 'glint');
-      return l[0].order;
+    let domainLeft = c.marks, anyLeft = c.any;
+    const takeLoose = (o: WickOrder, amount: number): void => {
+      let left = amount;
+      if (c.purpose === 'spell') {
+        const restricted = Math.min(left, p.spellPower[o]);
+        p.spellPower[o] -= restricted; left -= restricted;
+      }
+      p.glints[o] -= left;
     };
-    if (c.order) {
-      while (p.glints[c.order] < c.marks) give(c.order);
-      p.glints[c.order] -= c.marks;
+    // Spend loose Power of an accepted domain before considering runes. Spell-only
+    // Power is deliberately unavailable when c.purpose is not 'spell'.
+    for (const o of ORDERS) {
+      const own = Math.min(domainLeft, allowed.includes(o) ? loosePower(p, o, c.purpose) : 0);
+      takeLoose(o, own); domainLeft -= own;
+      const universal = Math.min(anyLeft, loosePower(p, o, c.purpose));
+      takeLoose(o, universal); anyLeft -= universal;
     }
-    for (let i = 0; i < c.any; i++) p.glints[ORDERS.find((o) => p.glints[o] > 0) ?? give(null)]--;
+    const forDomain = p.wicks.filter(w => allowed.includes(w.order)).sort((a, b) => Number(b.spent) - Number(a.spent) || count(b.order) - count(a.order)).slice(0, domainLeft);
+    const used = new Set(forDomain.map(w => w.uid));
+    const forAny = p.wicks.filter(w => !used.has(w.uid)).sort((a, b) => Number(b.spent) - Number(a.spent) || count(b.order) - count(a.order)).slice(0, anyLeft);
+    for (const w of [...forDomain, ...forAny]) used.add(w.uid);
+    const energy = p.wicks.filter(w => !w.spent).sort((a, b) => Number(used.has(b.uid)) - Number(used.has(a.uid)) || count(b.order) - count(a.order)).slice(0, Math.max(0, c.embers - p.embers));
+    for (const w of energy) this.useWick(seat, w.uid, 'ember');
+    p.embers -= c.embers;
+    for (const w of [...forDomain, ...forAny]) this.useWick(seat, w.uid, 'glint');
+    // useWick adds Power; remove precisely what this price consumed.
+    for (const o of ORDERS) {
+      const produced = [...forDomain, ...forAny].filter(w => w.order === o).length;
+      p.glints[o] -= produced;
+    }
+    if (domainLeft !== forDomain.length || anyLeft !== forAny.length || p.embers < 0) throw new Error('Internal error: unpayable cost.');
   }
   private dropLoose(): void {
-    for (const p of this.s.players) { p.embers = 0; p.glints = { kiln: 0, moss: 0, tide: 0, hush: 0 }; }
+    for (const p of this.s.players) { p.embers = 0; p.glints = { kiln: 0, moss: 0, tide: 0, hush: 0, body: 0, order: 0 }; p.spellPower = { kiln: 0, moss: 0, tide: 0, hush: 0, body: 0, order: 0 }; }
   }
 
   // ---- reading the board
@@ -255,10 +311,10 @@ export class Game {
     if (++this.fired > RULES.triggerCap) return;
     this.s.arriving.push({ targets: [], ...item, kind: 'trigger', id: this.s.nextUid++ });
   }
-  trigger(name: TriggerName, u: UnitInst, place: Place, onlyAt?: SiteIndex): void {
+  trigger(name: TriggerName, u: UnitInst, place: Place, onlyAt?: SiteIndex, value?: number): void {
     if (!FX[u.def]?.on?.[name]) return;
-    const d = CARD[u.def], spec = name === 'other' ? 'none' : d.target;
-    this.fire({ seat: u.owner, def: u.def, source: u.uid, trigger: name, place, ...(onlyAt === undefined ? {} : { onlyAt }), ...(spec === 'none' ? {} : { needs: spec }), ...(d.may ? { may: true } : {}) });
+    const d = CARD[u.def], spec = name === 'other' ? 'none' : FX[u.def]?.targetOn?.[name] ?? d.target;
+    this.fire({ seat: u.owner, def: u.def, source: u.uid, trigger: name, place, ...(onlyAt === undefined ? {} : { onlyAt }), ...(spec === 'none' ? {} : { needs: spec }), ...(d.may ? { may: true } : {}), ...(value === undefined ? {} : { value }) });
   }
   /** Triggers that come from keywords. */
   private keyTrigger(name: 'omen' | 'fade' | 'deft' | 'snatch' | 'forage', seat: Seat, card: CardInst, place: Place, value?: number, onlyAt?: SiteIndex): void {
@@ -276,7 +332,7 @@ export class Game {
   }
   siteTrigger(name: TriggerName, seat: Seat, site: SiteIndex): void {
     const def = this.s.sites[site].def;
-    if (SITE_FX[def]?.on?.[name]) this.fire({ seat, def, source: null, trigger: name, place: site });
+    if (SITE_FX[def]?.on?.[name]) this.fire({ seat, def, source: null, trigger: name, place: site, ...(SITE_FX[def]?.target ? { needs: SITE_FX[def].target! } : {}) });
   }
   wardenTrigger(seat: Seat, source: number | null = null): void {
     this.fire({ seat, def: this.s.players[seat].warden, source, trigger: 'other' });
@@ -310,8 +366,8 @@ export class Game {
     const s = this.s, it = s.stack.pop()!;
     const runs = [{ mode: it.mode, targets: it.targets }, ...(it.again ? [{ mode: it.again.mode, targets: it.again.targets ?? [] }] : [])];
     const plan = runs.map((run) => {
-      const slots = itemSlots(it, run.mode);
-      return { mode: run.mode, any: run.targets.length > 0, live: run.targets.filter((t, k) => targetsFor(s, it, slots[k] ?? 'none').some((l) => sameTarget(l, t))) };
+      const slots = CARD[it.def]?.variableTargets ? run.targets.map(() => 'unit' as const) : itemSlots(it, run.mode);
+      return { mode: run.mode, targets: run.targets, any: run.targets.length > 0, live: run.targets.filter((t, k) => targetsFor(s, it, slots[k] ?? 'none').some((l) => sameTarget(l, t))) };
     });
     this.events.push({ t: 'resolve', id: it.id, def: it.def, ...(plan.every((p) => p.any && !p.live.length) ? { fizzled: true } : {}) });
     const src = it.source === null ? null : findUnit(s, it.source);
@@ -323,11 +379,20 @@ export class Game {
         item: it, seat: it.seat, mode: run.mode ?? 0, units, unit: units[0], site: t?.kind === 'site' ? t.site : undefined, stop: t?.kind === 'item' ? t.id : undefined,
         tool: t?.kind === 'tool' ? t.uid : undefined, card: t?.kind === 'card' ? t.uid : undefined, self: src?.unit,
       };
-      if (it.kind === 'power') WARDEN_FX[it.def]!.power(this, ctx);
+      if (it.kind === 'power') WARDEN_FX[it.def]!.power!(this, ctx);
       else if (it.kind === 'rite') FX[it.def]?.rite?.(this, ctx);
-      else if (it.kind === 'stir') { if (src && !src.unit.stirred) { src.unit.stirred = true; this.events.push({ t: 'stir', uid: src.unit.uid }); } }
+      else if (it.kind === 'stir') {
+        const activation = FX[it.def]?.activate;
+        if (activation && src) activation.effect(this, ctx);
+        else if (src && !src.unit.stirred) { src.unit.stirred = true; this.events.push({ t: 'stir', uid: src.unit.uid }); }
+      }
       else if (it.kind === 'fit' || it.trigger === 'snatch') this.fit(it.seat, it.source!, units[0]);
       else if (it.trigger === 'deft') { if (ctx.tool !== undefined) this.fit(it.seat, ctx.tool, src?.unit); }
+      else if (it.trigger === 'take' && FX[it.def]?.trashOnTake) {
+        const card = s.players[it.seat].discard.find(c => c.uid === it.source && c.def === it.def);
+        const recursion = FX[it.def]?.trashOnTake;
+        if (card && recursion) this.askDiscard(it.seat, recursion.discardCost, card);
+      }
       else if (it.trigger === 'fade') this.kill(src?.unit);
       else if (it.trigger === 'forage') this.learn(it.seat, it.value ?? 1);
       else if (it.trigger === 'omen') { if (s.players[it.seat].deck.length) s.pending = { kind: 'omen', seat: it.seat }; }
@@ -381,8 +446,8 @@ export class Game {
     this.events.push({ t: 'heal' });
   }
   notch(u: UnitInst | undefined): void {
-    if (!u || u.notch) return;
-    u.notch = true;
+    if (!u || (u.notch > 0 && !FX[u.def]?.multiBuff)) return;
+    u.notch++;
     this.events.push({ t: 'buff', uid: u.uid, power: 1, notch: true });
   }
   lasting(u: UnitInst | undefined, power: number): void {
@@ -390,10 +455,14 @@ export class Game {
     u.power += power;
     this.events.push({ t: 'buff', uid: u.uid, power });
   }
-  temp(u: UnitInst | undefined, power: number): void {
+  temp(u: UnitInst | undefined, power: number, floor = 0): void {
     if (!u || !power) return;
     u.tempPower += power;
+    u.tempFloor = Math.max(u.tempFloor, floor);
     this.events.push({ t: 'buff', uid: u.uid, power, temp: true });
+  }
+  tempFloor(u: UnitInst | undefined, floor: number): void {
+    if (u) u.tempFloor = Math.max(u.tempFloor, floor);
   }
   tempKeyword(u: UnitInst, k: Keyword, value = 1): void {
     u.tempKeywords[k] = (u.tempKeywords[k] ?? 0) + value;
@@ -450,7 +519,7 @@ export class Game {
     this.trigger('lastLight', u, place);
     if (place !== 'camp') this.siteTrigger('lastLight', u.owner, place);
     WARDEN_FX[this.s.players[u.owner].warden]?.allyDeath?.(this, u.owner);
-    for (const seat of [0, 1] as const) for (const w of this.allies(seat)) if (w.owner === u.owner && FX[w.def]?.wakes === 'allyDeath' && !along.includes(w)) this.trigger('other', w, this.placeOf(w)!);
+    for (const seat of [0, 1] as const) for (const w of this.allies(seat)) if (w.owner === u.owner && FX[w.def]?.wakes === 'allyDeath' && !along.includes(w)) this.trigger('other', w, this.placeOf(w)!, undefined, u.uid);
   }
   bounce(u: UnitInst | undefined): void {
     if (!u || this.lift(u) === null) return;
@@ -467,7 +536,7 @@ export class Game {
   summon(seat: Seat, card: CardInst, place: Place, ready = false): UnitInst {
     const def = CARD[card.def];
     const u: UnitInst = {
-      uid: card.uid, def: def.id, owner: seat, power: def.power ?? 0, notch: false, tempPower: 0, damage: 0,
+      uid: card.uid, def: def.id, owner: seat, power: def.power ?? 0, notch: 0, tempPower: 0, tempFloor: 0, damage: 0,
       keywords: { ...def.keywords }, tempKeywords: {}, tools: [], spent: !ready, stirred: false, dazed: false,
     };
     this.row(place, seat).push(u);
@@ -483,9 +552,9 @@ export class Game {
     u.tools.push(f.tool);
     this.events.push({ t: 'tool', seat, tool: { ...f.tool }, unit: u.uid });
   }
-  move(units: UnitInst[], to: Place): void {
+  move(units: UnitInst[], to: Place, standard = false): void {
     const seat = units[0].owner;
-    for (const u of units) { this.lift(u); u.spent = true; this.row(to, seat).push(u); }
+    for (const u of units) { this.lift(u); if (standard) u.spent = true; this.row(to, seat).push(u); }
     this.events.push({ t: 'move', seat, uids: units.map((u) => u.uid), to });
     WARDEN_FX[this.s.players[seat].warden]?.allyMove?.(this, units[0]);
     if (to !== 'camp' && this.s.sites[to].holder !== seat) this.s.standoffs.push(to);
@@ -508,6 +577,7 @@ export class Game {
       this.draw(seat, 1);
     } else this.light(seat, RULES.takeLight, 'take', site);
     this.scored('take', seat, site);
+    for (const card of p.discard.slice()) if (FX[card.def]?.trashOnTake) this.fire({ seat, def: card.def, source: card.uid, trigger: 'take', place: site, may: true });
   }
   private scored(name: 'take' | 'hold', seat: Seat, site: SiteIndex): void {
     for (const u of this.row(site, seat).slice()) {
@@ -531,7 +601,11 @@ export class Game {
     const f = this.s.standoff!, foe = other(f.mover);
     if (!f.clash && (!this.row(f.site, f.mover).length || !this.row(f.site, foe).length)) return false;
     f.clash = true;
-    for (const seat of [f.mover, foe]) for (const u of this.row(f.site, seat).slice()) if (!f.met.includes(u.uid)) { f.met.push(u.uid); this.trigger(seat === f.mover ? 'attack' : 'defend', u, f.site); }
+    for (const seat of [f.mover, foe]) for (const u of this.row(f.site, seat).slice()) if (!f.met.includes(u.uid)) {
+      f.met.push(u.uid);
+      this.trigger(seat === f.mover ? 'attack' : 'defend', u, f.site);
+      if (seat === f.mover && this.s.sites[f.site].holder === foe && WARDEN_FX[this.s.players[foe].warden]?.onEnemyAttack) this.wardenTrigger(foe, u.uid);
+    }
     return this.s.arriving.length > 0;
   }
   /** After both have passed: ask for damage orders where they matter, then strike. True while someone must choose. */
@@ -617,13 +691,20 @@ export class Game {
     for (const t of p.tools) t.spent = false;
     for (const u of this.allies(seat)) { u.spent = false; for (const t of u.tools) t.spent = false; }
     for (const u of this.allies(seat)) if (keywordOf(s, u, this.placeOf(u)!, 'fleeting')) this.keyTrigger('fade', seat, u, this.placeOf(u)!);
+    if (WARDEN_FX[p.warden]?.onBeginning) this.wardenTrigger(seat);
     for (const place of PLACES) for (const u of this.row(place, seat).slice()) this.trigger('dawn', u, place);
+    for (const site of SITES2) this.siteTrigger('dawn', seat, site);
   }
   /** Runs everything that needs no decision and stops at the next one, with `active` set to whoever must make it. */
   advance(): void {
     const s = this.s;
     for (let guard = 0; guard < 10_000; guard++) {
       if (s.phase !== 'day') return;
+      if (s.pending?.kind === 'discard' && !s.players[s.pending.seat].hand.length) {
+        const q = s.pending;
+        s.pending = null;
+        this.completeDiscard(q.seat, q.returnCard);
+      }
       this.tidy();
       if (this.checkWin()) return;
       if (s.pending) { s.active = s.pending.seat; return; }
@@ -678,7 +759,7 @@ export class Game {
         for (const place of PLACES) for (const u of this.row(place, seat).slice()) this.trigger('dusk', u, place);
       } else {
         this.healAll();
-        for (const x of [0, 1] as const) for (const u of this.allies(x)) { u.tempPower = 0; u.tempKeywords = {}; u.dazed = false; }
+        for (const x of [0, 1] as const) for (const u of this.allies(x)) { u.tempPower = 0; u.tempFloor = 0; u.tempKeywords = {}; u.dazed = false; }
         this.dropLoose();
         this.startTurn(other(seat));
       }

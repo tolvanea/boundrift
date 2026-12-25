@@ -30,7 +30,7 @@ export function createGame(o: { seed: number; first?: Seat; players: [{ name: st
       name: String(p.name).slice(0, RULES.maxPlayerName), warden: d.warden, wardenSpent: false, companion: { uid: nextUid++, def: d.companion },
       deck: d.cards.map((def) => ({ uid: nextUid++, def })), hand: [], discard: [], lost: [], lore: 0,
       wickDeck: WICK_ORDERS.flatMap((order) => Array.from({ length: d.wicks[order] ?? 0 }, () => ({ uid: nextUid++, order, spent: false }))), wicks: [],
-      camp: [], tools: [], embers: 0, glints: { kiln: 0, moss: 0, tide: 0, hush: 0 }, light: 0, mulliganed: false, played: 0, once: [],
+      camp: [], tools: [], embers: 0, glints: { kiln: 0, moss: 0, tide: 0, hush: 0, body: 0, order: 0 }, spellPower: { kiln: 0, moss: 0, tide: 0, hush: 0, body: 0, order: 0 }, light: 0, mulliganed: false, played: 0, once: [],
     };
   };
   const players: [PlayerState, PlayerState] = [player(o.players[0]), player(o.players[1])];
@@ -56,14 +56,15 @@ const own = (o: object, k: string): unknown => (Object.hasOwn(o, k) ? (o as Reco
 
 function parseTarget(t: unknown): Target {
   if (typeof t !== 'object' || t === null) return fail('Malformed target.');
-  const kind = own(t, 'kind'), uid = own(t, 'uid'), site = own(t, 'site'), id = own(t, 'id');
+  const kind = own(t, 'kind'), uid = own(t, 'uid'), site = own(t, 'site'), id = own(t, 'id'), seat = own(t, 'seat');
   if (kind === 'unit' && isUid(uid)) return { kind, uid };
   if (kind === 'site' && isSite(site)) return { kind, site };
+  if (kind === 'base' && (seat === 0 || seat === 1)) return { kind, seat };
   if (kind === 'item' && isUid(id)) return { kind, id };
   if ((kind === 'tool' || kind === 'card') && isUid(uid)) return { kind, uid };
   return fail('Malformed target.');
 }
-const MAX_TARGETS = 4;
+const MAX_TARGETS = 200;
 function parsePicks(o: object): Picks {
   const mode = own(o, 'mode'), l = own(o, 'targets');
   if (mode !== undefined && !(typeof mode === 'number' && Number.isInteger(mode) && mode >= 0 && mode < 8)) return fail('Malformed choice.');
@@ -90,7 +91,11 @@ export function parseAction(raw: unknown): Action {
     case 'pass': case 'endTurn': case 'concede': return { type };
     case 'mulligan': return { type, cards: parseUids(get('cards'), RULES.mulliganMax) };
     case 'assign': return { type, order: parseUids(get('order'), 200) };
-    case 'power': return { type, ...parsePicks(raw) };
+    case 'power': {
+      const domain = get('domain');
+      if (domain !== undefined && (typeof domain !== 'string' || !WICK_ORDERS.includes(domain as WickOrder))) return fail('Malformed action.');
+      return { type, ...parsePicks(raw), ...(domain === undefined ? {} : { domain: domain as WickOrder }) };
+    }
     case 'stir': return { type, unit: uid('unit') };
     case 'order': return { type, items: parseUids(get('items'), 300) };
     case 'discard': return { type, card: uid('card') };
@@ -148,9 +153,9 @@ function findCard(s: GameState, seat: Seat, uid: number): Found | null {
 const markOrder = (def: string): WickOrder | null => { const o = CARD[def].order; return o === 'wayfarer' ? null : o; };
 interface Extras { eager?: boolean; echo?: boolean; wary?: number }
 function priceOf(f: Found, x: Extras = {}): Price {
-  const d = CARD[f.card.def], order = markOrder(d.id), base = f.from === 'buried' ? { cost: 0, marks: 0 } : f.from === 'discard' ? d.ebb! : d;
+  const d = CARD[f.card.def], order = d.universalPower ? null : markOrder(d.id), base = f.from === 'buried' ? { cost: 0, marks: 0 } : f.from === 'discard' ? d.ebb! : d;
   const more = x.eager ? RULES.eagerGlints : 0, echo = x.echo ? d.echo! : { cost: 0, marks: 0 };
-  return { embers: base.cost + echo.cost + (x.eager ? RULES.eagerEmbers : 0), marks: base.marks + echo.marks + (order ? more : 0), order, any: (x.wary ?? 0) + (order ? 0 : more) };
+  return { embers: base.cost + echo.cost + (x.eager ? RULES.eagerEmbers : 0), marks: base.marks + echo.marks + (order ? more : 0), order, orders: d.universalPower ? undefined : d.domains, any: (x.wary ?? 0) + (order ? 0 : more), purpose: d.type === 'rite' ? 'spell' : 'other' };
 }
 const pounceSites = (s: GameState, seat: Seat, f: Found): SiteIndex[] => (f.from !== 'buried' && CARD[f.card.def].keywords?.pounce ? SITES2.filter((i) => unitsAt(s, seat, i).length) : []);
 /** Problem with starting to play a card, before looking at places, targets and price. */
@@ -184,17 +189,30 @@ export function moveProblem(s: GameState, seat: Seat, uids: number[], to: Place)
   }
   return null;
 }
-function checkSlots(s: GameState, src: Source, slots: TargetSpec[], targets: Target[], upTo = false): void {
+function checkSlots(s: GameState, src: Source, slots: TargetSpec[], targets: Target[], upTo = false, repeatTargets = false): void {
   if (targets.length > slots.length) fail(slots.length ? 'Too many targets.' : 'This needs no target.');
   if (!upTo && targets.length < slots.length) fail(targetsFor(s, src, slots[targets.length]).length > targets.length ? 'Choose a target.' : 'There is no legal target.');
   targets.forEach((t, k) => {
     if (!targetsFor(s, src, slots[k]).some((l) => sameTarget(l, t))) fail('That is not a legal target.');
-    if (targets.findIndex((x) => sameTarget(x, t)) !== k) fail('Choose different targets.');
+    if (!repeatTargets && targets.findIndex((x) => sameTarget(x, t)) !== k) fail('Choose different targets.');
   });
+}
+function validMoveDuel(s: GameState, p: Picks): boolean {
+  const [unit, location, other] = p.targets ?? [];
+  if (unit?.kind !== 'unit' || (location?.kind !== 'site' && location?.kind !== 'base') || other?.kind !== 'unit') return false;
+  const first = findUnit(s, unit.uid), second = findUnit(s, other.uid);
+  const destination = location.kind === 'base' ? 'camp' : location.site;
+  return !!first && !!second && first.unit.uid !== second.unit.uid && first.place !== destination && second.place === destination;
 }
 function checkPicks(s: GameState, src: Source, d: CardDef, p: Picks): void {
   if (d.modes ? p.mode === undefined || !d.modes[p.mode] : p.mode !== undefined) fail(d.modes ? 'Choose what it does.' : 'There is nothing to choose.');
-  checkSlots(s, src, slotsOf(d, p.mode), p.targets ?? [], d.upTo);
+  if (d.variableTargets) {
+    if ((p.targets ?? []).some(t => t.kind !== 'unit') || (!d.upTo && !(p.targets ?? []).length)) fail('Choose a legal group of units.');
+  } else checkSlots(s, src, slotsOf(d, p.mode), p.targets ?? [], d.upTo, d.repeatTargets);
+  const units = (p.targets ?? []).flatMap(t => t.kind === 'unit' ? [findUnit(s, t.uid)!.unit] : []);
+  const allowGroup = FX[d.id]?.allowGroup;
+  if (allowGroup && !allowGroup(s, src, units)) fail('Those targets exceed the allowed total.');
+  if (FX[d.id]?.moveThenDuel && !validMoveDuel(s, p)) fail('Choose a unit, its destination, then another enemy there.');
 }
 
 // ---------------------------------------------------------------- actions
@@ -272,10 +290,12 @@ function perform(g: Game, seat: Seat, a: Move, auto = false): void {
       return g.putTriggers(a.items);
     }
     case 'discard': {
-      if (s.pending?.kind !== 'discard') return fail('There is nothing to discard for.');
+      const q = s.pending;
+      if (q?.kind !== 'discard') return fail('There is nothing to discard for.');
       if (!p.hand.some((c) => c.uid === a.card)) fail('That card is not in your hand.');
-      s.pending = null;
-      return g.discard(seat, a.card);
+      const remaining = (q.remaining ?? 1) - 1;
+      s.pending = remaining > 0 && p.hand.length > 1 ? { ...q, remaining } : null;
+      return g.discard(seat, a.card, remaining === 0 || p.hand.length === 1, q.returnCard);
     }
     case 'split': {
       const q = s.pending;
@@ -319,7 +339,7 @@ function perform(g: Game, seat: Seat, a: Move, auto = false): void {
     }
     case 'move': {
       ok(moveProblem(s, seat, a.units, a.to));
-      return g.move(a.units.map((uid) => findUnit(s, uid)!.unit), a.to);
+      return g.move(a.units.map((uid) => findUnit(s, uid)!.unit), a.to, true);
     }
     case 'bury': {
       ok(timing(s, seat, 'plain'));
@@ -337,16 +357,26 @@ function perform(g: Game, seat: Seat, a: Move, auto = false): void {
       return;
     }
     case 'power': {
-      const w = WARDEN[p.warden];
-      if (p.wardenSpent) fail('Your warden is spent until your next turn.');
-      ok(timing(s, seat, w.power.speed));
+      const w = WARDEN[p.warden], ability = w.power;
+      if (!ability) return fail('This legend has no activated ability.');
+      if (p.wardenSpent) fail('Your legend is exhausted until your next turn.');
+      if (ability.chooseDomain ? !a.domain || !w.orders.includes(a.domain) : a.domain !== undefined) return fail('Choose a legal Power domain.');
+      ok(timing(s, seat, ability.speed));
       const src = powerSource(s, seat);
-      checkSlots(s, src, w.power.target === 'none' ? [] : [w.power.target], a.targets ?? []);
-      const price: Price = { embers: w.power.cost, marks: w.power.marks, order: w.orders[0], any: waryCost(s, seat, a.targets ?? []) };
+      checkSlots(s, src, ability.target === 'none' ? [] : [ability.target], a.targets ?? []);
+      const price: Price = { embers: ability.cost, marks: ability.marks, order: w.orders[0], orders: w.orders, any: waryCost(s, seat, a.targets ?? []) };
       if (!canPay(p, price)) fail(NO_EMBERS);
       g.pay(seat, price);
       p.wardenSpent = true;
-      return g.push({ ...src, targets: a.targets ?? [] });
+      const passes = s.passes, acted = s.standoff?.acted;
+      g.push({ ...src, targets: a.targets ?? [], ...(a.domain ? { domain: a.domain } : {}) });
+      // Resource-adding abilities finalize immediately and cannot be reacted to.
+      if (ability.adds === 'spellPower') {
+        g.resolveTop();
+        s.passes = passes;
+        if (s.standoff) s.standoff.acted = acted ?? false;
+      }
+      return;
     }
     case 'fit': {
       const at = findTool(s, a.tool), f = findUnit(s, a.unit), fit = at && CARD[at.tool.def].fit;
@@ -355,7 +385,7 @@ function perform(g: Game, seat: Seat, a: Move, auto = false): void {
       if (!f || f.unit.owner !== seat) return fail('That is not your unit.');
       if (!fit) return fail(FX[at.tool.def]?.spend ? 'That tool stays at camp.' : 'That tool cannot be fitted.');
       if (at.unit === f.unit) fail('It carries that tool already.');
-      const price: Price = { embers: fit.cost, marks: fit.marks, order: markOrder(at.tool.def), any: 0 };
+      const price: Price = { embers: fit.cost, marks: fit.marks, order: markOrder(at.tool.def), orders: CARD[at.tool.def].domains, any: 0 };
       if (!canPay(p, price)) fail(NO_EMBERS);
       g.pay(seat, price);
       return g.push({ seat, kind: 'fit', def: at.tool.def, source: at.tool.uid, targets: [{ kind: 'unit', uid: f.unit.uid }] });
@@ -364,18 +394,22 @@ function perform(g: Game, seat: Seat, a: Move, auto = false): void {
       ok(timing(s, seat, 'plain'));
       const f = findUnit(s, a.unit);
       if (!f || f.unit.owner !== seat) return fail('That is not your unit.');
-      const price = stirPrice(f.unit);
-      if (!price) return fail(f.unit.stirred ? 'It is stirred already.' : 'It cannot be stirred.');
+      const activation = FX[f.unit.def]?.activate, price = stirPrice(f.unit);
+      if (!price) return fail(f.unit.stirred ? 'It is Empowered already.' : 'It has no available ability.');
+      if (activation?.exhaust && f.unit.spent) return fail('That unit is exhausted.');
       if (!canPay(p, price)) fail(NO_EMBERS);
       g.pay(seat, price);
+      if (activation?.exhaust) { f.unit.spent = true; g.events.push({ t: 'spend', uid: f.unit.uid }); }
       return g.push({ seat, kind: 'stir', def: f.unit.def, source: f.unit.uid });
     }
     case 'play': return play(g, seat, a);
   }
 }
 function stirPrice(u: UnitInst): Price | null {
+  const activation = FX[u.def]?.activate;
+  if (activation && !u.spent) return { embers: activation.cost?.cost ?? 0, marks: activation.cost?.marks ?? 0, order: markOrder(u.def), orders: CARD[u.def].domains, any: 0 };
   const fee = CARD[u.def].stir;
-  return fee && !u.stirred ? { embers: fee.cost, marks: fee.marks, order: markOrder(u.def), any: 0 } : null;
+  return fee && !u.stirred ? { embers: fee.cost, marks: fee.marks, order: markOrder(u.def), orders: CARD[u.def].domains, any: 0 } : null;
 }
 function removeCard(g: Game, seat: Seat, f: Found): void {
   const p = g.s.players[seat];
@@ -461,7 +495,7 @@ export function stateFromView(v: PlayerView): GameState {
   const hidden = (n: number): CardInst[] => new Array<CardInst>(n).fill(HIDDEN);
   const full = (x: PlayerView['me'] | PlayerView['foe'], hand: CardInst[]): PlayerState => ({
     name: x.name, warden: x.warden, wardenSpent: x.wardenSpent, companion: x.companion, discard: x.discard, lost: x.lost, lore: x.lore, wicks: x.wicks, camp: x.camp, tools: x.tools,
-    embers: x.embers, glints: x.glints, light: x.light, mulliganed: x.mulliganed, played: x.played, once: x.once, hand, deck: hidden(x.deckCount),
+    embers: x.embers, glints: x.glints, spellPower: x.spellPower, light: x.light, mulliganed: x.mulliganed, played: x.played, once: x.once, hand, deck: hidden(x.deckCount),
     wickDeck: Array.from({ length: x.wickDeckCount }, () => ({ uid: 0, order: WARDEN[x.warden].orders[0], spent: false })),
   });
   const mine = full(me, me.hand);
@@ -476,13 +510,36 @@ export function stateFromView(v: PlayerView): GameState {
 /** Every set of choices for one run of a rite; each set of targets is listed in one order only. */
 function allPicks(s: GameState, src: Source, d: CardDef): Picks[] {
   if (d.modes) return d.modes.flatMap((m, mode) => (m.target === 'none' ? [{ mode }] : targetsFor(s, src, m.target).map((t) => ({ mode, targets: [t] }))));
+  if (d.repeatTargets) {
+    // The client builds these choices interactively. Returning N^6 complete actions
+    // can freeze a match, so bots and playability checks get one valid plan per unit.
+    return targetsFor(s, src, d.target).map(t => ({ targets: Array.from({ length: slotsOf(d).length }, () => t) }));
+  }
+  if (d.variableTargets) {
+    const out: Picks[] = [], all = targetsFor(s, src, 'unit');
+    const groupOk = (targets: Target[]): boolean => {
+      const units = targets.flatMap(t => t.kind === 'unit' ? [findUnit(s, t.uid)!.unit] : []);
+      return (FX[d.id]?.allowGroup?.(s, src, units) ?? true) && (!FX[d.id]?.moveThenDuel || validMoveDuel(s, { targets }));
+    };
+    const walk = (k: number, targets: Target[]): void => {
+      if (!groupOk(targets)) return;
+      if (targets.length || d.upTo) out.push({ targets });
+      for (let i = k; i < all.length; i++) walk(i + 1, [...targets, all[i]]);
+    };
+    walk(0, []);
+    return out;
+  }
   const slots = slotsOf(d), out: Picks[] = [];
   if (!slots.length) return [{}];
+  const groupOk = (targets: Target[]): boolean => {
+    const units = targets.flatMap(t => t.kind === 'unit' ? [findUnit(s, t.uid)!.unit] : []);
+    return (FX[d.id]?.allowGroup?.(s, src, units) ?? true) && (!FX[d.id]?.moveThenDuel || validMoveDuel(s, { targets }));
+  };
   const walk = (k: number, targets: Target[], from: number): void => {
-    if (k === slots.length || (d.upTo && k > 0)) out.push({ targets });
+    if ((k === slots.length || (d.upTo && k > 0)) && groupOk(targets)) out.push({ targets });
     if (k === slots.length) return;
     const l = targetsFor(s, src, slots[k]), alike = slots[k] === slots[k - 1];
-    for (let i = alike ? from : 0; i < l.length; i++) if (!targets.some((t) => sameTarget(t, l[i]))) walk(k + 1, [...targets, l[i]], i + 1);
+    for (let i = alike ? from : 0; i < l.length; i++) if (d.repeatTargets || !targets.some((t) => sameTarget(t, l[i]))) walk(k + 1, [...targets, l[i]], i + 1);
   };
   walk(0, [], 0);
   return out;
@@ -527,11 +584,12 @@ export function legalActions(view: PlayerView): Action[] {
       if (canPay(p, priceOf(f, { eager }))) out.push({ type: 'play', card: card.uid, place, ...(eager ? { eager } : {}) });
     }
   }
-  const w = WARDEN[p.warden];
-  if (!p.wardenSpent && !timing(s, seat, w.power.speed)) {
-    const price = (t: Target[]): Price => ({ embers: w.power.cost, marks: w.power.marks, order: w.orders[0], any: waryCost(s, seat, t) });
-    if (w.power.target === 'none') { if (canPay(p, price([]))) out.push({ type: 'power' }); }
-    else for (const t of targetsFor(s, powerSource(s, seat), w.power.target)) if (canPay(p, price([t]))) out.push({ type: 'power', targets: [t] });
+  const w = WARDEN[p.warden], ability = w.power;
+  if (ability && !p.wardenSpent && !timing(s, seat, ability.speed)) {
+    const price = (t: Target[]): Price => ({ embers: ability.cost, marks: ability.marks, order: w.orders[0], orders: w.orders, any: waryCost(s, seat, t) });
+    if (ability.target === 'none') {
+      if (canPay(p, price([]))) for (const domain of ability.chooseDomain ? w.orders : [undefined]) out.push({ type: 'power', ...(domain ? { domain } : {}) });
+    } else for (const t of targetsFor(s, powerSource(s, seat), ability.target)) if (canPay(p, price([t]))) out.push({ type: 'power', targets: [t] });
   }
   if (timing(s, seat, 'plain')) { out.push({ type: 'pass' }); return out; }
   for (const from of PLACES) for (const to of PLACES) {

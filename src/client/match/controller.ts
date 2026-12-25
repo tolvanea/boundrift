@@ -244,22 +244,22 @@ export class MatchController {
       case 'heal': each(u => { u.damage = 0; }); break;
       case 'buff': {
         const f = findUnit(v, e.uid);
-        if (f) { if (e.notch) f.unit.notch = true; else if (e.temp) f.unit.tempPower += e.power; else f.unit.power += e.power; }
-        this.pop(e.uid, e.notch ? 'Notch' : `${e.power > 0 ? '+' : '−'}${Math.abs(e.power)}`, e.power < 0 ? 'bad' : 'good'); play('heal'); break;
+        if (f) { if (e.notch) f.unit.notch++; else if (e.temp) f.unit.tempPower += e.power; else f.unit.power += e.power; }
+        this.pop(e.uid, e.notch ? 'Buff' : `${e.power > 0 ? '+' : '−'}${Math.abs(e.power)}`, e.power < 0 ? 'bad' : 'good'); play('heal'); break;
       }
       case 'keyword': { const f = findUnit(v, e.uid); if (f) f.unit.tempKeywords[e.keyword] = (f.unit.tempKeywords[e.keyword] ?? 0) + e.value; this.pop(e.uid, e.keyword, 'good'); play('heal'); break; }
-      case 'daze': { const f = findUnit(v, e.uid); if (f) f.unit.dazed = true; this.pop(e.uid, 'Dazed', 'bad'); play('ward'); break; }
+      case 'daze': { const f = findUnit(v, e.uid); if (f) f.unit.dazed = true; this.pop(e.uid, 'Stunned', 'bad'); play('ward'); break; }
       case 'discard':
         if (mine) v.me.hand = v.me.hand.filter(h => h.uid !== e.uid); else v.foe.handCount = Math.max(0, v.foe.handCount - 1);
         side!.discard = [...side!.discard, { uid: e.uid, def: e.def }]; play('move'); break;
       case 'lore': side!.lore = e.total; play('heal'); break;
-      case 'stir': { const f = findUnit(v, e.uid); if (f) f.unit.stirred = true; this.pop(e.uid, 'Stirred', 'good'); play('heal'); break; }
+      case 'stir': { const f = findUnit(v, e.uid); if (f) f.unit.stirred = true; this.pop(e.uid, 'Empowered', 'good'); play('heal'); break; }
       case 'toolLost': side!.tools = side!.tools.filter(t => t.uid !== e.uid); each(u => { u.tools = u.tools.filter(t => t.uid !== e.uid); }); play('death'); break;
       case 'lost': case 'death': this.dying.add(e.uid); play('death'); break;
       case 'bounce': this.dying.add(e.uid); if (!mine) v.foe.handCount++; play('move'); break;
       case 'holder': v.sites[e.site].holder = e.seat; this.clash = null; break;
       case 'light': side!.light = e.total; this.orbs = [...this.orbs, { id: this.n++, site: e.site ?? null, who: who(e.seat), amount: e.amount }]; this.bump = who(e.seat); play('light'); break;
-      case 'lightDenied': this.banner = { title: 'One cairn is not enough', sub: 'The last light needs both. A card is drawn instead.' }; break;
+      case 'lightDenied': this.banner = { title: 'One conquest is not enough', sub: 'The winning point needs every battlefield or a hold. Draw a card instead.' }; break;
       case 'gameOver': play(e.winner === v.seat ? 'win' : 'lose'); break;
     }
     void end;

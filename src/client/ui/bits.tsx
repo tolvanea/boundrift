@@ -1,6 +1,8 @@
 import type { ComponentChildren } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
+import { CARD } from '../../shared/cards.ts';
 import { validateDeck } from '../../shared/decks.ts';
+import { DOMAIN_NAME } from '../../shared/domains.ts';
 import { WARDEN } from '../../shared/wardens.ts';
 import { allDecks, chooseDeck, chosenDeck, getName, plain, setName, type SavedDeck } from '../lib/store.ts';
 import { isMuted, setMuted } from '../lib/sound.ts';
@@ -50,16 +52,30 @@ export function ThemePicker() {
 }
 export function NameField({ onChange }: { onChange?: (n: string) => void }) {
   const [n, set] = useState(getName());
-  return <label class="field"><span>Your name</span><input value={n} maxLength={20} placeholder="Traveller" autocomplete="nickname" spellcheck={false} onInput={e => { const v = e.currentTarget.value; set(v); setName(v.trim()); onChange?.(v.trim()); }} /></label>;
+  return <label class="field"><span>Your name</span><input value={n} maxLength={20} placeholder="Player" autocomplete="nickname" spellcheck={false} onInput={e => { const v = e.currentTarget.value; set(v); setName(v.trim()); onChange?.(v.trim()); }} /></label>;
 }
-export const playerName = () => getName().trim().slice(0, 20) || 'Traveller';
+export const playerName = () => getName().trim().slice(0, 20) || 'Player';
+const STARTER_PLAYSTYLES: Record<string, string> = {
+  'starter-0': 'Quick units, removal, and early pressure.',
+  'starter-1': 'A unit-heavy deck built around buffs and growing stronger.',
+  'starter-2': 'Defensive units, card draw, and spells for longer games.',
+  'starter-3': 'Extra draws from a small hand, Trash recursion, and direct damage.',
+  'starter-4': 'Recruit tokens, flexible spells, and a wide board of units.',
+};
+function deckHover(d: SavedDeck): string {
+  const w = WARDEN[d.warden], cards = [d.companion, ...d.cards].map(id => CARD[id]);
+  const units = cards.filter(c => c.type === 'unit').length, spells = cards.filter(c => c.type === 'rite').length, gear = cards.filter(c => c.type === 'tool').length;
+  const runes = Object.values(d.wicks).reduce((n, x) => n + (x ?? 0), 0);
+  return [STARTER_PLAYSTYLES[d.id], `${DOMAIN_NAME[w.orders[0]]} + ${DOMAIN_NAME[w.orders[1]]} · ${cards.length} main-deck cards`,
+    `${units} units · ${spells} spells · ${gear} gear`, `Chosen Champion: ${CARD[d.companion].name}`, `${runes} runes · ${d.sites.length} battlefields`].filter(Boolean).join('\n');
+}
 export function DeckPicker({ onChange }: { onChange?: (d: SavedDeck) => void }) {
   const [id, set] = useState(chosenDeck().id);
   return (
     <fieldset class="deck-picker"><legend>Your deck</legend>
       <div class="deck-options">{allDecks().map(d => {
         const ok = validateDeck(plain(d)).ok, w = WARDEN[d.warden];
-        return <button key={d.id} class={`deck-option o-${w.orders[0]}`} disabled={!ok} aria-pressed={d.id === id} onClick={() => { chooseDeck(d.id); set(d.id); onChange?.(d); }}>
+        return <button key={d.id} class={`deck-option o-${w.orders[0]}`} disabled={!ok} aria-pressed={d.id === id} title={deckHover(d)} onClick={() => { chooseDeck(d.id); set(d.id); onChange?.(d); }}>
           <Portrait warden={d.warden} /><span><b>{d.name}</b><small>{ok ? w.name : 'Not finished'}</small></span></button>;
       })}</div>
     </fieldset>

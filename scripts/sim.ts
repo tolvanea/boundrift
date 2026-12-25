@@ -45,7 +45,8 @@ const WORKERS = 4, me = fileURLToPath(import.meta.url);
 if (process.argv[2] === '--worker') {
   const part = Number(process.argv[3]), games = Number(process.argv[4]), rows: Row[] = [], slow = { ms: 0 };
   let n = 0;
-  for (let a = 0; a < 4; a++) for (let b = 0; b < 4; b++) for (let i = 0; i < games; i++) if (n++ % WORKERS === part) rows.push(play(a, b, 1 + i + games * (a * 4 + b), slow));
+  const count = STARTER_DECKS.length;
+  for (let a = 0; a < count; a++) for (let b = 0; b < count; b++) for (let i = 0; i < games; i++) if (n++ % WORKERS === part) rows.push(play(a, b, 1 + i + games * (a * count + b), slow));
   process.send!({ rows, slow: slow.ms }, () => process.exit(0));
 } else {
   const games = Math.max(2, Number(process.argv[2]) || 100), t0 = performance.now();

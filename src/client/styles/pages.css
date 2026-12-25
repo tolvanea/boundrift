@@ -48,3 +48,17 @@ button.choice:hover:not(:disabled) { background: var(--raise); } .choice.main { 
 .theme-options { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 7px; margin-top: 4px; }
 .theme-option { display: grid; justify-items: center; gap: 5px; padding: 7px 4px 6px; background: var(--paper); color: var(--ink); border: 2px solid var(--line); font-weight: 700; font-size: 14px; } .theme-option:hover { background: var(--raise); }
 .theme-option i { width: 70%; height: 9px; background: var(--go); } .theme-option[aria-pressed=true] { box-shadow: 0 0 0 3px var(--me); }
+
+.settings-layout { width: 100%; display: grid; grid-template-columns: minmax(0, 1fr) 250px; gap: 28px; align-items: start; }
+.settings-controls { display: grid; gap: 24px; min-width: 0; }
+.settings-section { display: grid; gap: 10px; }
+.settings-section > p { max-width: 44ch; }
+.card-display-options { width: 100%; } .card-display-options button { flex: 1; }
+.settings-preview { display: grid; justify-items: center; align-content: start; gap: 10px; text-align: center; }
+.settings-preview h3 { font-size: 18px; }
+.settings-preview p { max-width: 32ch; font-size: 14px; }
+@media (max-width: 650px) {
+  .settings-layout { grid-template-columns: minmax(0, 1fr); gap: 22px; }
+  .settings-preview { padding-top: 16px; border-top: 2px solid var(--faint); }
+  .settings-preview p { max-width: 40ch; }
+}

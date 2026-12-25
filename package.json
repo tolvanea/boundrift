@@ -1,5 +1,5 @@
 {
-  "name": "cairnlight",
+  "name": "riftbound",
   "version": "0.1.0",
   "private": true,
   "license": "WTFPL",
@@ -12,6 +12,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
     "sim": "node --experimental-strip-types --no-warnings scripts/sim.ts",
+    "cards": "NODE_OPTIONS=--dns-result-order=ipv4first node --experimental-strip-types --no-warnings scripts/sync-riftbound-art.ts",
     "check": "npm run typecheck && npm test && npm run build",
     "deploy": "npm run check && wrangler deploy"
   },

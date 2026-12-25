@@ -2,7 +2,7 @@
   --slab: Rockwell, "Rockwell Nova", "Roboto Slab", "Bitstream Charter", "DejaVu Serif", Georgia, serif;
   --sans: "Gill Sans", "Gill Sans Nova", "Gill Sans MT", Seravek, "Source Sans 3", "Noto Sans", "Trebuchet MS", sans-serif;
 }
-.o-kiln { --o: var(--kiln); } .o-moss { --o: var(--moss); } .o-tide { --o: var(--tide); } .o-hush { --o: var(--hush); } .o-wayfarer { --o: var(--wayfarer); }
+.o-kiln { --o: var(--kiln); } .o-moss { --o: var(--moss); } .o-tide { --o: var(--tide); } .o-hush { --o: var(--hush); } .o-body { --o: var(--body); } .o-order { --o: var(--order); } .o-wayfarer { --o: var(--wayfarer); }
 *, ::before, ::after { box-sizing: border-box; }
 html { background: var(--ground); color: var(--ink); font: 16px/1.45 var(--sans); -webkit-text-size-adjust: 100%; }
 body, h1, h2, h3, p, ol, ul, dl, dd, fieldset { margin: 0; padding: 0; }

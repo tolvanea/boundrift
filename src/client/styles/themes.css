@@ -3,7 +3,7 @@
    go = main button, on-light = text on amber and pale blue, o-keep = how much of an order's colour its small icons keep. */
 :root {
   color-scheme: dark;
-  --me: #f0b13c; --foe: #9ccbe0; --on-light: #1b1626; --wayfarer: #a87f45;
+  --me: #f0b13c; --foe: #9ccbe0; --on-light: #1b1626; --wayfarer: #a87f45; --body: #c77b36; --order: #c4a637;
   --kiln: #c4452b; --moss: #4f7c38; --tide: #3377a5; --hush: #a34c87; --red: #c4452b; --red-hover: #a5361f; --red-text: #ff9c80; --o-keep: 45%;
   --on-block: #f6f3fb; --on-go: #ffffff; --veil: #08060ecc; --veil-low: #08060e99; --shadow: #00000066; --tint: #ffffff12;
   --bad-bg: #56302f; --good-bg: #31472f;

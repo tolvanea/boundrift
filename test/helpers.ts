@@ -17,7 +17,7 @@ export function board(o: { wardens?: [number, number]; sites?: [string, string];
 }
 export function put(s: GameState, seat: Seat, place: Place, def: string, over: Partial<UnitInst> = {}): number {
   const uid = s.nextUid++, d = CARD[def];
-  const u: UnitInst = { uid, def, owner: seat, power: d.power!, notch: false, tempPower: 0, damage: 0, keywords: { ...d.keywords }, tempKeywords: {}, tools: [], spent: false, stirred: false, dazed: false, ...over };
+  const u: UnitInst = { uid, def, owner: seat, power: d.power!, notch: 0, tempPower: 0, tempFloor: 0, damage: 0, keywords: { ...d.keywords }, tempKeywords: {}, tools: [], spent: false, stirred: false, dazed: false, ...over };
   if (place === 'camp') s.players[seat].camp.push(u);
   else { s.sites[place].units[seat].push(u); s.sites[place].holder = seat; }
   return uid;

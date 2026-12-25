@@ -1,6 +1,7 @@
 import { render } from 'preact';
 import { Moor } from './art/Scene.tsx';
 import { go, usePath } from './lib/router.ts';
+import { applyCardTextOverlay } from './lib/cardText.ts';
 import { applyTheme } from './lib/theme.ts';
 import { Decks } from './screens/Decks.tsx';
 import { Home } from './screens/Home.tsx';
@@ -23,4 +24,5 @@ function App() {
   return <Home />;
 }
 applyTheme();
+applyCardTextOverlay();
 render(<App />, document.getElementById('app')!);

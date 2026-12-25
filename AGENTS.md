@@ -1,4 +1,4 @@
-# Cairnlight — instructions for coding agents
+# Riftbound — instructions for coding agents
 Browser card game: Preact client, Cloudflare Worker + Durable Objects server, shared pure TypeScript engine.
 
 ## Start of every session
@@ -33,7 +33,7 @@ Append one entry per task: `## HH:MM role — title`, then what changed, how it 
 - Server is authoritative; hidden information (hands, deck order, rng) never leaves it. Validate every message.
 - Engine is pure and deterministic. All numbers live in `src/shared/rules.ts`.
 - Engine tests accompany every rules or card change.
-- Original content only: nothing from Riftbound, League of Legends or any other game.
+- The user explicitly requested an exact Riftbound clone on 2026-12-25. Use official Riftbound names, terminology, rules, and card behavior. Riot-owned card images are downloaded locally by `npm run cards` and must never be committed; see `CARD_ASSETS.md`.
 - Stay in the Cloudflare free tier: SQLite Durable Objects, WebSocket Hibernation, no timers that keep an object awake, few row writes.
 - Keep commands under a minute: run independent checks in parallel, never skip them.
 - Do not deploy, push or commit unless the user asked.

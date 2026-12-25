@@ -14,3 +14,4 @@
 - 2026-12-25 `main` fast-forwarded to `rules-v2` at the user's request; replaces the split above. Version 1 stays reachable as commit `89e4cef`.
 - 2026-12-25 Dark Plum theme is the default (user asked for darker, white on dark purple); the light look stays as Paper. The theme is a per-browser choice, not part of a match.
 - 2026-12-25 Licence is WTFPL: the user chose it. The start page links to the public repo.
+- 2026-12-25 Exact Riftbound conversion (user's request): replace the original names, cards, art and terminology with official Riftbound content. Any rule or included card that differs is a bug to fix, not an acceptable approximation. Scope is 1v1 with an explicitly supported card pool. Riot-owned images stay local and Git-ignored; a script and instructions fetch them from the official gallery. Reverses the 2026-12-24 original-content decision and the originality parts of later rules-v2 decisions.

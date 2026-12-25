@@ -8,7 +8,7 @@ import type { ConnEvent, MatchConnection, Snapshot } from './connection.ts';
 
 export type BotLevel = 'easy' | 'normal';
 interface Saved { state: GameState; seq: number; level: BotLevel; deck: Deck; name: string; bot: Deck }
-const KEY = 'cairnlight.practice3';
+const KEY = 'riftbound.practice1';
 const load = (): Saved | null => { try { const s = JSON.parse(sessionStorage.getItem(KEY) ?? 'null') as Saved | null; return s?.state?.players && s.deck ? s : null; } catch { return null; } };
 export const savedPractice = (): boolean => { const s = load(); return !!s && s.state.phase !== 'over'; };
 export const clearPractice = () => { try { sessionStorage.removeItem(KEY); } catch { /* blocked */ } };

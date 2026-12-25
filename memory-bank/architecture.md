@@ -1,17 +1,19 @@
 # Architecture
-- `src/shared/` pure engine, cards, bot, contracts (`api.md`, `types.ts`, `protocol.ts`). Used by client, worker, tests.
+- `src/shared/` pure engine, official cards, bot, contracts (`api.md`, `types.ts`, `protocol.ts`). Used by client, worker, tests.
 - `src/worker/index.ts` router; `match.ts` `MatchRoom` DO (one per room code: seats, state, turn clock via alarm, reconnect, rematch); `lobby.ts` `Lobby` DO (one global queue that pairs strangers).
 - `src/client/` Preact SPA built by Vite to `dist/`, served as Workers static assets (free, do not count as Worker requests).
-- Colours: `styles/themes.css` gives every theme the same role names (text, line, surfaces, solid blocks, main button); other stylesheets use the roles, so text and dark blocks never share one variable. `lib/theme.ts` holds the choice (local storage) and the dark ground colours, and reprints the frames in the line colour. New theme: one block there, one entry in `THEMES`, one in `DUSK`.
-- Scenery (`art/Scene.tsx`): `Moor` = battlefield, `Fountain` = title screen. Each is drawn once from a fixed seed in four inks (ground, path, rock, bush) that are CSS variables on the svg, so rounds and themes only recolour it.
+- Official content: `cards.ts`, `wardens.ts`, and `sites.ts` keep stable internal ids plus official collector `code`, Energy, Might, Power, and full domain identity. `domains.ts` maps legacy internal domain ids to Riftbound names. `decks.ts` enforces name copy limits, domain identity, Chosen Champions, and Signature tags.
+- Card art: `scripts/sync-riftbound-art.ts` reads those codes and writes full scans and illustration crops to Git-ignored `public/cards/` (`npm run cards`). `client/art/compose.ts` serves those local files. No Riot image is hotlinked at runtime or committed.
+- Colours: `styles/themes.css` gives every theme the same role names; `lib/theme.ts` holds the choice and dark ground colours. `art/Scene.tsx` supplies quiet background scenery, separate from official card art.
+- Appearance: `screens/Settings.tsx` is the front-page settings dialog with a live example card. `lib/cardText.ts` persists the text-overlay choice and applies it through `data-card-text`; the complete printed card scan is the default, while overlay mode uses cropped art and a custom text panel.
 - Practice against the bot runs wholly in the browser with the same engine.
 - Data flow online: client action → DO `applyAction` → persist → redacted snapshot + events to each seat → client animates events, then shows the snapshot.
-- Engine files: `core.ts` (turn machine `advance()`, stack, standoffs, clash, primitives), `effects.ts` (what cards, cairns and wardens do), `engine.ts` (public API, validation, views, `legalActions`), `bot.ts`.
-- One action = `perform` (checks fully, then changes) + `advance` (runs everything that needs no decision and stops with `active` set to whoever must act). Triggers go on the stack; `pending` holds the one open choice (target, may, order, omen, discard, split, assign); simultaneous triggers wait in `arriving` until they are ordered.
-- Effects never pick for a player: an effect that needs a choice sets `pending` through the `ask…` helpers and `advance` continues after the answer.
-- A room or practice game saved under older rules is dropped, not migrated.
-- Tests: `rules` (each mechanic), `engine`, `cards`, `random-decks` and `engine-fuzz` (legal-action fuzzing; helpers in `fuzz.ts`), `bot`. Split in files so vitest can run them side by side.
+- Engine files: `core.ts` (turn machine `advance()`, Chain, showdowns, combat, primitives), `effects.ts` (official cards, Battlefields, Legends), `engine.ts` (public API, validation, views, `legalActions`), `bot.ts`.
+- One action = `perform` (checks fully, then changes) + `advance` (automatic work until someone must act). Triggers enter the Chain; `pending` holds the open choice. Simultaneous triggers wait in `arriving` until ordered.
+- Resources: `Price` supports multi-domain and Universal Power. `PlayerState.spellPower` tracks resources restricted to spells. Buffs are numeric (`UnitInst.notch`), and `tempFloor` preserves printed minimum Might. Effects never pick for a player.
+- A room or practice game saved under older rules is dropped, not migrated. Local preferences use `riftbound.*`; older Cairnlight preferences migrate once where safe.
+- Tests: `engine`, `cards`, `rules`, `random-decks`, `engine-fuzz`, `bot`, worker validation. Official definitions and focused special-card tests accompany every included card and rules feature.
 - The worker reuses the engine's `parseAction`; a timeout plays `defaultAction`.
-- The client passes automatically when passing is the only option, or when the player's own card is on top of the stack (`controller.ts`). The engine keeps the strict priority rule.
+- The client passes automatically when passing is the only option, or when the player's own card is on top of the Chain (`controller.ts`). The engine keeps strict priority.
 - Local extra servers for tests: `npm exec -- wrangler dev --port N --inspector-port M --persist-to <dir>`; stop them with `pkill -f <dir>`, killing the npm parent leaves workerd running.
-- Both Durable Objects answer a player's close (`answerClose`). The local runtime keeps a socket that the *server* closed until its object has been idle 10 s: tests use `shut()` for the close frame and `gone()` only when they need the code.
+- Both Durable Objects answer a player's close (`answerClose`). The local runtime can retain a server-closed socket until idle: tests use `shut()` for the close frame and `gone()` only when they need the code.
