@@ -4,3 +4,8 @@
 - `src/client/` Preact SPA built by Vite to `dist/`, served as Workers static assets (free, do not count as Worker requests).
 - Practice against the bot runs wholly in the browser with the same engine.
 - Data flow online: client action → DO `applyAction` → persist → redacted snapshot + events to each seat → client animates events, then shows the snapshot.
+- Engine files: `core.ts` (turn machine `advance()`, stack, standoffs, clash, primitives), `effects.ts` (what cards, cairns and wardens do), `engine.ts` (public API, validation, views, `legalActions`), `bot.ts`.
+- One action = `perform` (checks fully, then changes) + `advance` (runs everything that needs no decision and stops with `active` set to whoever must act). Triggers go on the stack; `pending` holds a target or damage-order choice.
+- The worker reuses the engine's `parseAction`; a timeout plays `defaultAction`.
+- The client passes automatically when passing is the only option, or when the player's own card is on top of the stack (`controller.ts`). The engine keeps the strict priority rule.
+- Local extra servers for tests: `npm exec -- wrangler dev --port N --inspector-port M --persist-to <dir>`; stop them with `pkill -f <dir>`, killing the npm parent leaves workerd running.

@@ -146,7 +146,7 @@ function leaks(me: Player, foe: Player): string[] {
     if (/"(rng|nextUid|token|seed|deck)"/.test(raw)) out.push(`private key in ${m.type}`);
     if (m.type !== 'snapshot') return;
     if ('hand' in m.view.foe) out.push('foe hand');
-    if ((raw.match(/"hand"/g) ?? []).length !== 1) out.push('second hand');
+    if ((raw.match(/"hand":/g) ?? []).length !== 1) out.push('second hand');
     const foeSeat = 1 - m.view.seat;
     for (const e of m.events) if (e.t === 'draw' && e.seat === foeSeat && e.card !== null) out.push('foe draw');
     const uids = [...raw.matchAll(/"uid":(\d+)/g)].map((x) => Number(x[1]));
