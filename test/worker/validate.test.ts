@@ -37,10 +37,10 @@ describe('worker input checks', () => {
   });
   it('keeps only known action fields', () => {
     expect(parseAction({ type: 'pass', auto: true })).toEqual({ type: 'pass' });
-    expect(parseAction({ type: 'play', card: 3, site: 1, x: 1, target: { kind: 'unit', uid: 4, y: 2 } }))
-      .toEqual({ type: 'play', card: 3, site: 1, target: { kind: 'unit', uid: 4 } });
-    for (const bad of [null, [], { type: 'play', card: 1.5 }, { type: 'play', card: 1, site: 3 }, { type: 'move', unit: 1 },
-      { type: 'power', target: { kind: 'unit' } }, { type: 'mulligan', cards: ['1'] }, { type: 'mulligan', cards: Array(21).fill(1) }])
+    expect(parseAction({ type: 'play', card: 3, place: 1, x: 1, targets: [{ kind: 'unit', uid: 4, y: 2 }] }))
+      .toEqual({ type: 'play', card: 3, place: 1, targets: [{ kind: 'unit', uid: 4 }] });
+    for (const bad of [null, [], { type: 'play', card: 1.5 }, { type: 'play', card: 1, place: 2 }, { type: 'move', unit: 1 },
+      { type: 'power', targets: [{ kind: 'unit' }] }, { type: 'mulligan', cards: ['1'] }, { type: 'mulligan', cards: Array(21).fill(1) }])
       expect(parseAction(bad)).toBeNull();
   });
   it('limits floods', () => {

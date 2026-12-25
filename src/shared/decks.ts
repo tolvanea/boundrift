@@ -23,7 +23,7 @@ export const STARTER_DECKS: Deck[] = [
       2 undertow-eel fair-crossing turn-the-tide rain-all-week back-to-the-sea nut-hoarder bark-poultice cairn-mason peat-ox`) },
   { name: 'Low Bell', warden: 'ivo-duskwell', companion: 'the-sexton-crow', wicks: { hush: 8, kiln: 4 }, sites: ['quiet-acre', 'tumbled-cairn', 'ash-pit'],
     cards: list(`3 tallow-moth wick-trimmer marrow-leech masked-mourner fen-bellringer kindling-wren stray-ember
-      2 bier-crow fog-shepherd pinch-the-wick crows-due hold-your-breath the-long-quiet crackle-hound tollgate-twins good-thick-coat`) },
+      2 bier-crow fog-shepherd open-the-kiln crows-due causeway-dog the-long-quiet crackle-hound tollgate-twins peat-ox`) },
 ];
 
 /** Orders a warden's deck may use. */

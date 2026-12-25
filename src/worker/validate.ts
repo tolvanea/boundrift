@@ -1,5 +1,6 @@
 /** Pure checks on untrusted input. No Worker APIs, so vitest can run them directly. */
-import type { Action, SiteIndex, Target } from '../shared/types.ts';
+import type { Action } from '../shared/types.ts';
+import { GameError, parseAction as readAction } from '../shared/engine.ts';
 import { EMOTES, LIMITS } from '../shared/protocol.ts';
 import type { EmoteId } from '../shared/protocol.ts';
 
@@ -64,41 +65,9 @@ export type ParsedMsg =
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v);
 const isInt = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
-const isSite = (v: unknown): v is SiteIndex => v === 0 || v === 1 || v === 2;
-
-function parseTarget(v: unknown): Target | null {
-  if (!isObj(v)) return null;
-  if (v.kind === 'unit' && isInt(v.uid)) return { kind: 'unit', uid: v.uid };
-  if (v.kind === 'site' && isSite(v.site)) return { kind: 'site', site: v.site };
-  return null;
-}
-
-/** Rebuilds the action from known fields only, so nothing unexpected reaches the engine. */
+/** Rebuilds the action from known fields only, so nothing unexpected reaches the engine. The engine owns the shapes. */
 export function parseAction(v: unknown): Action | null {
-  if (!isObj(v)) return null;
-  switch (v.type) {
-    case 'pass': return { type: 'pass' };
-    case 'concede': return { type: 'concede' };
-    case 'mulligan':
-      if (!Array.isArray(v.cards) || v.cards.length > 20 || !v.cards.every(isInt)) return null;
-      return { type: 'mulligan', cards: [...v.cards] };
-    case 'move':
-      return isInt(v.unit) && isSite(v.to) ? { type: 'move', unit: v.unit, to: v.to } : null;
-    case 'play':
-    case 'power': {
-      let target: Target | undefined;
-      if (v.target !== undefined && v.target !== null) {
-        const parsed = parseTarget(v.target);
-        if (!parsed) return null;
-        target = parsed;
-      }
-      if (v.type === 'power') return target ? { type: 'power', target } : { type: 'power' };
-      if (!isInt(v.card)) return null;
-      if (v.site !== undefined && v.site !== null && !isSite(v.site)) return null;
-      return { type: 'play', card: v.card, ...(isSite(v.site) ? { site: v.site } : {}), ...(target ? { target } : {}) };
-    }
-    default: return null;
-  }
+  try { return readAction(v); } catch (e) { if (e instanceof GameError) return null; throw e; }
 }
 
 /** null = malformed. The caller has already checked the size. */

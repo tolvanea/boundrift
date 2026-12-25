@@ -9,17 +9,17 @@ export const WARDENS: WardenDef[] = [
   },
   {
     id: 'wenna-loambridge', name: 'Wenna Loambridge', title: 'Mender of Hedges', orders: ['moss', 'hush'], motif: 'leaf',
-    power: { name: 'Graft', cost: 2, marks: 0, speed: 'plain', target: 'ally', text: 'Notch an ally.' },
+    power: { name: 'Graft', cost: 1, marks: 0, speed: 'plain', target: 'ally', text: 'Notch an ally.' },
     passive: { name: 'Patient Ground', text: 'Your notched units have brace 1.' },
   },
   {
     id: 'tamsin-eelwright', name: 'Tamsin Eelwright', title: 'Pilot of the Fog Ferry', orders: ['tide', 'moss'], motif: 'boat',
-    power: { name: 'Cast Off', cost: 1, marks: 0, speed: 'quick', target: 'ally', text: 'Return an ally at a cairn to your camp. Ready it.' },
+    power: { name: 'Cast Off', cost: 2, marks: 0, speed: 'quick', target: 'ally', text: 'Return an ally at a cairn to your camp. Ready it.' },
     passive: { name: 'Following Wind', text: 'The first unit you move each turn gets +1 power this turn.' },
   },
   {
     id: 'ivo-duskwell', name: 'Ivo Duskwell', title: 'Ringer of the Low Bell', orders: ['hush', 'kiln'], motif: 'bell',
-    power: { name: 'Hush Now', cost: 1, marks: 0, speed: 'instant', target: 'enemy', text: 'An enemy gets −1 power this turn.' },
+    power: { name: 'Hush Now', cost: 1, marks: 0, speed: 'instant', target: 'enemy', text: 'An enemy gets −2 power this turn.' },
     passive: { name: 'Answering Toll', text: 'The first time each turn an ally dies, gain 1 ember.' },
   },
 ];

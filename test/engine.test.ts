@@ -1,211 +1,237 @@
 import { describe, expect, it } from 'vitest';
 import { STARTER_DECKS } from '../src/shared/decks.ts';
-import { applyAction, createGame, effectivePower, eventsFor, forecastSite, forfeit, GameError, legalActions, lightValue, viewFor } from '../src/shared/engine.ts';
-import { RULES } from '../src/shared/rules.ts';
-import { at, give, HUSH, KILN, MOSS, put, siteOf, table, TIDE } from './helpers.ts';
+import { applyAction, createGame, defaultAction, eventsFor, forfeit, GameError, legalActions, viewFor } from '../src/shared/engine.ts';
+import { at, give, HUSH, KILN, MOSS, put, table } from './helpers.ts';
 
 const newGame = (seed = 1, first?: 0 | 1) => createGame({ seed, first, players: [{ name: 'A', deck: STARTER_DECKS[0] }, { name: 'B', deck: STARTER_DECKS[1] }] });
-const uids = (l: { uid: number }[]) => l.map((c) => c.uid).sort((a, b) => a - b);
+const keep = { type: 'mulligan' as const, cards: [] };
 
-describe('setup and mulligan', () => {
-  it('deals five cards and three different sites, the same for the same seed', () => {
-    const a = newGame(5), b = newGame(5);
-    expect(a).toEqual(b);
-    expect(newGame(6).state).not.toEqual(a.state);
-    expect(a.state.players.map((p) => p.hand.length)).toEqual([5, 5]);
-    expect(new Set(a.state.sites.map((s) => s.def)).size).toBe(3);
-    expect(newGame(5, 1).state.first).toBe(1);
+describe('setup', () => {
+  it('deals four cards and one cairn from each deck, the same for the same seed', () => {
+    const a = newGame(5);
+    expect(a).toEqual(newGame(5));
+    expect(a.state.players.map((p) => [p.hand.length, p.deck.length, p.wickDeck.length])).toEqual([[4, 35, 12], [4, 35, 12]]);
+    a.state.sites.forEach((x, i) => expect(STARTER_DECKS[i].sites).toContain(x.def));
   });
-  it('replaces chosen cards once, in any seat order, then starts round 1', () => {
-    const { state } = newGame(3, 0);
-    const all = uids([...state.players[1].hand, ...state.players[1].deck]);
-    const swap = state.players[1].hand.slice(0, 3).map((c) => c.uid);
-    const one = applyAction(state, 1, { type: 'mulligan', cards: swap }).state;
-    expect(one.players[1].hand).toHaveLength(5);
-    expect(one.players[1].hand.some((c) => swap.includes(c.uid))).toBe(false);
-    expect(uids([...one.players[1].hand, ...one.players[1].deck])).toEqual(all);
-    expect(() => applyAction(one, 1, { type: 'mulligan', cards: [] })).toThrow(GameError);
-    expect(() => applyAction(one, 0, { type: 'pass' })).toThrow(GameError);
-    const two = applyAction(one, 0, { type: 'mulligan', cards: [] }).state;
-    expect([two.phase, two.round, two.active]).toEqual(['action', 1, 0]);
-    expect(two.players.map((p) => p.hand.length)).toEqual([7, 7]);
-    expect(two.players.map((p) => p.embers)).toEqual([1 + RULES.emberBase, 1 + RULES.emberBase + RULES.secondPlayerEmbers]);
+  it('swaps at most two cards, and the second player kindles one more on their first turn', () => {
+    const { state } = newGame(3, 0), hand = state.players[0].hand.map((c) => c.uid);
+    expect(() => applyAction(state, 0, { type: 'mulligan', cards: hand.slice(0, 3) })).toThrow(GameError);
+    let s = applyAction(state, 0, { type: 'mulligan', cards: hand.slice(0, 2) }).state;
+    s = applyAction(s, 1, keep).state;
+    expect([s.turn, s.active, s.players[0].wicks.length, s.players[0].hand.length]).toEqual([1, 0, 2, 5]);
+    s = applyAction(s, 0, { type: 'endTurn' }).state;
+    expect([s.turn, s.active, s.players[1].wicks.length, s.players[1].hand.length]).toEqual([2, 1, 3, 5]);
+    s = applyAction(applyAction(s, 1, { type: 'endTurn' }).state, 0, { type: 'endTurn' }).state;
+    expect([s.players[0].wicks.length, s.players[1].wicks.length]).toEqual([4, 5]);
   });
 });
 
-describe('the day', () => {
-  it('alternates single actions; a pass does not lock you out; two in a row end the day', () => {
+describe('paying', () => {
+  it('spends wicks for embers and returns them for glints; one wick can do both', () => {
+    const t = table({ wardens: [KILN, KILN] }).wicks(0, 'kiln', 'kiln', 'tide', 'tide');
+    const deck = t.s.players[0].wickDeck.length;
+    t.play('hammer-chorus', { targets: [{ kind: 'site', site: 0 }] }); // 2 embers, 1 kiln
+    expect([t.ready(0), t.s.players[0].wicks.length, t.s.players[0].wickDeck.length]).toEqual([2, 3, deck + 1]);
+  });
+  it('needs glints of the right order', () => {
+    const t = table({ wardens: [KILN, KILN] }).wicks(0, 'tide', 'tide', 'tide', 'tide');
+    expect(() => t.play('hammer-chorus', { targets: [{ kind: 'site', site: 0 }] })).toThrow(/pay/);
+  });
+  it('loses unspent embers at the end of the turn', () => {
     const t = table();
+    t.act({ type: 'wick', wick: t.s.players[0].wicks[0].uid, give: 'ember' });
+    expect(t.s.players[0].embers).toBe(1);
+    t.endTurn();
+    expect(t.s.players[0].embers).toBe(0);
+  });
+});
+
+describe('arriving and moving', () => {
+  it('units arrive spent, at camp or a held cairn; eager costs more and arrives ready', () => {
+    const t = table({ wardens: [KILN, KILN] });
+    expect(() => t.play('causeway-dog', { place: 0 })).toThrow(/hold/);
+    t.play('causeway-dog', { place: 'camp' });
+    const dog = t.s.players[0].camp[0].uid;
+    expect(() => t.move(0, dog)).toThrow(/spent/);
+    const before = t.s.players[0].wicks.length;
+    t.play('long-stick-drover', { place: 'camp', eager: true });
+    expect([t.s.players[0].camp[1].spent, t.s.players[0].wicks.length]).toEqual([false, before - 1]);
+  });
+  it('moving spends; cairn to cairn needs roam; several may go together', () => {
+    const t = table(), a = put(t.s, 0, 'camp', 'peat-ox'), b = put(t.s, 0, 'camp', 'causeway-dog');
+    t.move(0, a, b).pass();
+    expect([t.place(a), t.place(b), t.u(a).spent]).toEqual([0, 0, true]);
+    const ox = put(t.s, 0, 0, 'peat-ox'), otter = put(t.s, 0, 0, 'reed-otter');
+    expect(() => t.move(1, ox)).toThrow(/roam/);
+    t.move(1, otter).pass();
+    expect(t.s.sites[1].holder).toBe(0);
+  });
+});
+
+describe('the stack', () => {
+  it('resolves newest first, after both pass; plain cards cannot answer', () => {
+    const t = table({ wardens: [KILN, KILN] }), dog = put(t.s, 1, 'camp', 'causeway-dog');
+    t.play('stray-ember', { targets: [at(dog)] });
+    expect([t.s.stack.length, t.s.active]).toEqual([1, 0]);
     t.act({ type: 'pass' });
-    expect([t.s.active, t.s.passes]).toEqual([1, 1]);
-    t.play('causeway-dog', { site: 0 });
-    expect([t.s.active, t.s.passes]).toEqual([0, 0]);
-    t.play('causeway-dog', { site: 0 }).endDay();
-    expect([t.s.round, t.s.first, t.s.active]).toEqual([2, 1, 1]);
+    expect(() => t.play('last-coal', { targets: [at(dog)] })).toThrow(/instant/);
+    t.play('bark-poultice', { targets: [at(dog)] });
+    t.act({ type: 'pass' }).act({ type: 'pass' });
+    expect(t.power(dog)).toBe(4);
+    t.pass();
+    expect([t.place(dog), t.u(dog).damage]).toEqual(['camp', 2]);
   });
-  it('carries at most two embers and grows income up to the cap', () => {
-    const t = table({ embers: 5 });
-    t.s.players[1].embers = 1;
-    t.endDay();
-    expect(t.s.players.map((p) => p.embers)).toEqual([2 + 2 + RULES.emberBase, 1 + 2 + RULES.emberBase]);
-    const late = table({ round: 9, embers: 0 }).endDay();
-    expect(late.s.players[0].embers).toBe(RULES.emberMax);
+  it('a stopped rite does nothing; an effect whose target is gone fizzles', () => {
+    const t = table(), dog = put(t.s, 1, 'camp', 'causeway-dog');
+    t.play('back-to-the-sea', { targets: [at(dog)] });
+    const id = t.s.stack[0].id;
+    t.act({ type: 'pass' }).play('turn-the-tide', { targets: [{ kind: 'item', id }] }).pass();
+    expect(t.place(dog)).toBe('camp');
+    expect(t.s.players.map((p) => p.discard.length)).toEqual([1, 1]);
   });
-  it('draws two, burns above nine, and does not punish an empty deck', () => {
+  it('asks for an Arrive target, and wary makes enemies pay for it', () => {
+    const t = table({ wardens: [HUSH, HUSH] }), a = put(t.s, 1, 'camp', 'walking-milestone'), b = put(t.s, 1, 'camp', 'peat-ox');
+    t.play('masked-mourner', { place: 'camp' });
+    expect(t.s.pending).toMatchObject({ kind: 'target', seat: 0 });
+    const n = t.s.players[0].wicks.length;
+    t.act({ type: 'choose', target: at(a) }).pass();
+    expect([t.power(a), t.power(b), t.s.players[0].wicks.length]).toEqual([5, 7, n - 1]);
+  });
+});
+
+describe('standoffs and clashes', () => {
+  it('taking an empty cairn gives 1 light after both pass', () => {
+    const t = table(), dog = put(t.s, 0, 'camp', 'causeway-dog');
+    t.move(0, dog);
+    expect(t.s.standoff).toMatchObject({ site: 0, mover: 0, focus: 0 });
+    expect(() => t.play('causeway-dog', { place: 'camp' })).toThrow(/standoff/);
+    t.pass();
+    expect([t.light(), t.s.sites[0].holder]).toEqual([[1, 0], 0]);
+  });
+  it('both sides strike at once and survivors heal; attackers go home if a defender stands', () => {
+    const t = table(), ox = put(t.s, 0, 'camp', 'peat-ox'), twins = put(t.s, 1, 0, 'tollgate-twins');
+    t.move(0, ox).pass();
+    expect([t.place(ox), t.place(twins), t.u(ox).damage, t.light()]).toEqual([0, undefined, 0, [1, 0]]);
+    const u = table(), dog = put(u.s, 0, 'camp', 'tollgate-twins'), big = put(u.s, 1, 0, 'peat-ox', { dazed: true });
+    u.move(0, dog).pass();
+    expect([u.place(dog), u.place(big), u.u(big).damage, u.light(), u.s.sites[0].holder]).toEqual(['camp', 0, 0, [0, 0], 1]);
+  });
+  it('when all fall, nobody holds the cairn', () => {
+    const t = table({ wardens: [KILN, KILN] }), a = put(t.s, 0, 'camp', 'tollgate-twins'), b = put(t.s, 1, 0, 'tollgate-twins');
+    t.move(0, a).pass();
+    expect([t.place(a), t.place(b), t.s.sites[0].holder, t.light()]).toEqual([undefined, undefined, null, [0, 0]]);
+  });
+  it('charge counts attacking, brace counts defending', () => {
+    const t = table({ wardens: [KILN, KILN] }), hound = put(t.s, 0, 'camp', 'crackle-hound'), toad = put(t.s, 1, 0, 'lichen-toad'); // 3+2 against 2+2
+    expect([t.power(hound), t.power(toad)]).toEqual([3, 2]);
+    t.move(0, hound);
+    expect([t.power(hound), t.power(toad)]).toEqual([5, 4]);
+    t.pass();
+    expect([t.place(hound), t.place(toad)]).toEqual([0, undefined]);
+  });
+  it('the striker divides damage: guard first, lag last, one felled before the next', () => {
+    const t = table({ wardens: [KILN, KILN] }), ox = put(t.s, 0, 'camp', 'peat-ox'); // 7
+    const guard = put(t.s, 1, 0, 'tollgate-twins'), dog = put(t.s, 1, 0, 'causeway-dog'), mason = put(t.s, 1, 0, 'peat-ox', { dazed: true }), heron = put(t.s, 1, 0, 'one-legged-heron');
+    t.move(0, ox).pass();
+    expect(t.s.pending).toMatchObject({ kind: 'assign', seat: 0, total: 7 });
+    expect(() => t.act({ type: 'assign', order: [dog, guard, mason, heron] })).toThrow(/guard/);
+    expect(() => t.act({ type: 'assign', order: [guard, heron, dog, mason] })).toThrow(/lag/);
+    t.act({ type: 'assign', order: [guard, dog, mason, heron] }).pass();
+    expect([guard, dog, mason, heron].map((u) => t.place(u))).toEqual([undefined, undefined, 0, 0]);
+  });
+  it('quick cards work in a standoff, and the other player acts next', () => {
+    const t = table({ wardens: [KILN, HUSH] }), dog = put(t.s, 0, 'camp', 'causeway-dog'), twins = put(t.s, 1, 0, 'tollgate-twins');
+    t.move(0, dog).play('last-coal', { targets: [at(dog)] }).act({ type: 'pass' }).act({ type: 'pass' });
+    expect([t.s.stack.length, t.s.active, t.power(dog)]).toEqual([0, 1, 5]);
+    t.play('crows-due', { targets: [at(dog)] }).pass();
+    expect(t.place(twins)).toBe(0);
+  });
+});
+
+describe('light', () => {
+  it('holding pays at dawn, once per cairn and turn', () => {
     const t = table();
-    for (let i = 0; i < 8; i++) give(t.s, 0, 'causeway-dog');
-    t.s.players[1].deck = [];
-    t.endDay();
-    expect(t.s.players[0].hand).toHaveLength(9);
-    expect(t.s.players[0].discard).toHaveLength(1);
-    expect(t.events.filter((e) => e.t === 'burn')).toHaveLength(1);
-    expect(t.s.players[1].hand).toHaveLength(0);
+    put(t.s, 0, 0, 'peat-ox'); put(t.s, 0, 1, 'peat-ox');
+    t.endTurn();
+    expect(t.light()).toEqual([0, 0]);
+    t.endTurn();
+    expect(t.light()).toEqual([2, 0]);
   });
-  it('moves cost an ember, once a round, not on arrival; swift ignores cost and arrival', () => {
-    const t = table({ wardens: [KILN, KILN] }), dog = put(t.s, 0, 0, 'causeway-dog');
-    t.act({ type: 'move', unit: dog, to: 2 });
-    expect(siteOf(t.s, dog)).toBe(2);
-    expect(t.s.players[0].embers).toBe(19);
-    t.act({ type: 'pass' });
-    expect(() => t.act({ type: 'move', unit: dog, to: 1 })).toThrow(/already moved/);
-    t.play('lamp-oil-seller', { site: 0 }).act({ type: 'pass' });
-    const seller = t.s.sites[0].units[0][0].uid;
-    expect(() => t.act({ type: 'move', unit: seller, to: 1 })).toThrow(/arrived/);
-    t.play('reed-otter', { site: 0 }).act({ type: 'pass' });
-    const before = t.s.players[0].embers;
-    t.act({ type: 'move', unit: t.s.sites[0].units[0][1].uid, to: 1 });
-    expect(t.s.players[0].embers).toBe(before);
-    t.act({ type: 'pass' });
-    expect(() => t.act({ type: 'move', unit: t.s.sites[1].units[0][0].uid, to: 2 })).toThrow(GameError);
+  it('the last light cannot come from one take: draw instead; scoring both cairns or holding wins', () => {
+    const t = table(), dog = put(t.s, 0, 'camp', 'causeway-dog'), otter = put(t.s, 0, 'camp', 'causeway-dog');
+    t.s.players[0].light = 7;
+    t.move(0, dog).pass();
+    expect([t.light()[0], t.s.players[0].hand.length, t.s.phase]).toEqual([7, 1, 'day']);
+    t.move(1, otter).pass();
+    expect(t.s).toMatchObject({ phase: 'over', winner: 0, endReason: 'light' });
+    const u = table();
+    put(u.s, 1, 0, 'peat-ox'); u.s.players[1].light = 7;
+    expect(u.endTurn().s).toMatchObject({ phase: 'over', winner: 1 });
   });
-  it('allows four units per side and site', () => {
+  it('an empty deck shuffles the discard in and gives the opponent 1 light', () => {
+    const t = table(), p = t.s.players[1];
+    p.discard = p.deck; p.deck = [];
+    t.endTurn();
+    expect([t.light(), t.s.players[1].hand.length, t.s.players[1].discard.length]).toEqual([[1, 0], 1, 0]);
+  });
+});
+
+describe('end of turn, buried cards, tools', () => {
+  it('damage heals and turn effects end', () => {
+    const t = table(), ox = put(t.s, 1, 'camp', 'peat-ox', { damage: 3, tempPower: 2, dazed: true });
+    t.endTurn();
+    expect(t.u(ox)).toMatchObject({ damage: 0, tempPower: 0, dazed: false });
+  });
+  it('a buried card is free and instant from the next turn, only there, and is lost with the cairn', () => {
     const t = table();
-    for (let i = 0; i < 4; i++) put(t.s, 0, 0, 'causeway-dog');
-    const extra = put(t.s, 0, 1, 'causeway-dog');
-    expect(() => t.play('causeway-dog', { site: 0 })).toThrow(/full/);
-    expect(() => t.act({ type: 'move', unit: extra, to: 0 })).toThrow(/full/);
+    put(t.s, 0, 0, 'peat-ox');
+    const card = give(t.s, 0, 'lock-keeper');
+    t.act({ type: 'bury', card, site: 0, pay: 'tide' });
+    expect(viewFor(t.s, 1).sites[0].buried).toEqual({ seat: 0, card: null, turn: 3 });
+    expect(JSON.stringify(eventsFor(t.events, 1))).not.toContain('lock-keeper');
+    expect(() => t.act({ type: 'play', card, place: 0 })).toThrow(/next turn/);
+    t.endTurn();
+    const foe = put(t.s, 1, 'camp', 'causeway-dog');
+    t.move(0, foe).act({ type: 'pass' });
+    const ready = t.ready(0);
+    t.act({ type: 'play', card, place: 0 });
+    expect([t.place(card), t.ready(0)]).toEqual([0, ready]);
+    const u = table(), dog = put(u.s, 0, 0, 'causeway-dog'), lost = give(u.s, 0, 'lock-keeper');
+    u.act({ type: 'bury', card: lost, site: 0, pay: 'tide' }).move('camp', dog);
+    expect([u.s.sites[0].buried, u.s.sites[0].holder, u.s.players[0].discard.map((c) => c.uid)]).toEqual([null, null, [lost]]);
   });
-  it('allows the warden power once a round', () => {
+  it('a fitted tool adds power and keywords and comes home when the unit falls', () => {
+    const t = table({ wardens: [KILN, KILN] }), dog = put(t.s, 0, 'camp', 'causeway-dog');
+    t.play('good-thick-coat');
+    const tool = t.s.players[0].tools[0].uid;
+    t.act({ type: 'fit', tool, unit: dog });
+    expect(t.power(dog)).toBe(3);
+    t.play('stray-ember', { targets: [at(dog)] }).pass().play('stray-ember', { targets: [at(dog)] }).pass();
+    expect([t.place(dog), t.s.players[0].tools.map((x) => x.uid)]).toEqual([undefined, [tool]]);
+  });
+});
+
+describe('who may do what', () => {
+  it('concede works at any time; then nothing is legal; time running out always has an answer', () => {
+    const over = applyAction(newGame().state, 1, { type: 'concede' }).state;
+    expect(over).toMatchObject({ phase: 'over', winner: 0, endReason: 'concede' });
+    expect(legalActions(viewFor(over, 0))).toEqual([]);
+    expect(() => forfeit(over, 0, 'timeout')).toThrow(GameError);
+    const t = table();
+    expect(() => t.act({ type: 'endTurn' }, 1)).toThrow(/not your turn/);
+    expect(defaultAction(t.s, 0)).toEqual({ type: 'endTurn' });
+  });
+  it('views hide the foe hand, both decks, the wick deck and the rng', () => {
+    const { state, events } = newGame(9, 0), v = viewFor(state, 0), text = JSON.stringify(v);
+    for (const c of [...state.players[1].hand, ...state.players[1].deck, ...state.players[0].deck, ...state.players[0].wickDeck]) expect(text).not.toContain(`"uid":${c.uid},`);
+    for (const k of ['rng', 'nextUid', 'players']) expect(Object.keys(v)).not.toContain(k);
+    for (const k of ['hand', 'deck', 'wickDeck']) expect(Object.keys(v.foe)).not.toContain(k);
+    expect(eventsFor(events, 0).filter((e) => e.t === 'draw' && e.seat === 1).every((e) => e.t === 'draw' && e.card === null)).toBe(true);
+  });
+  it('wardens: Graft notches and Patient Ground braces', () => {
     const t = table({ wardens: [MOSS, MOSS] }), dog = put(t.s, 0, 0, 'causeway-dog');
-    t.act({ type: 'power', target: at(dog) }).act({ type: 'pass' });
-    expect(() => t.act({ type: 'power', target: at(dog) })).toThrow(/spent/);
-    t.endDay();
-    expect(t.s.players[0].powerUsed).toBe(false);
-  });
-});
-
-describe('clash and keywords', () => {
-  it('strikes at once and spills excess on to the next in line', () => {
-    const t = table(), ox = put(t.s, 0, 0, 'peat-ox'); // 7 power
-    const a = put(t.s, 1, 0, 'causeway-dog'), b = put(t.s, 1, 0, 'tollgate-twins', { keywords: [] }); // 3 and 6 health
-    const full = t.u(ox).health;
-    t.endDay();
-    expect(t.gone(a)).toBe(true);
-    expect(t.u(b).health).toBe(6 - (7 - 3));
-    expect(t.u(ox).health).toBe(full - 3 - 2); // the fallen dog still struck
-  });
-  it('guard is struck first; pierce ignores it and starts at the back', () => {
-    const t = table();
-    put(t.s, 0, 0, 'causeway-dog');
-    const front = put(t.s, 1, 0, 'causeway-dog', { power: 0 }), guard = put(t.s, 1, 0, 'tollgate-twins', { power: 0 });
-    put(t.s, 0, 1, 'long-stick-drover');
-    const guard2 = put(t.s, 1, 1, 'tollgate-twins', { power: 0 }), back = put(t.s, 1, 1, 'tollgate-twins', { power: 0, keywords: [] });
-    t.endDay();
-    expect([t.u(front).health, t.u(guard).health]).toEqual([3, 3]);
-    expect([t.u(guard2).health, t.u(back).health]).toEqual([6, 3]);
-  });
-  it('ward prevents one whole strike', () => {
-    const t = table(), stone = put(t.s, 0, 0, 'causeway-dog', { keywords: ['ward'] });
-    put(t.s, 1, 0, 'peat-ox'); put(t.s, 1, 0, 'reed-raft', { keywords: [] }); // 7, then 1
-    t.endDay();
-    expect(t.u(stone).health).toBe(2);
-    expect(t.u(stone).wardUp).toBe(false);
-    expect(t.u(stone).keywords).not.toContain('ward');
-  });
-  it('regrow heals fully at dawn, other damage stays', () => {
-    const t = table(), toad = put(t.s, 0, 0, 'lichen-toad', { health: 1 }), dog = put(t.s, 0, 1, 'causeway-dog', { health: 1 });
-    t.endDay();
-    expect([t.u(toad).health, t.u(dog).health]).toEqual([4, 1]);
-  });
-  it('temporary power ends with the round and never makes power negative', () => {
-    const t = table(), dog = put(t.s, 0, 0, 'causeway-dog', { tempPower: -9 });
-    expect(effectivePower(t.u(dog))).toBe(0);
-    t.endDay();
-    expect(t.u(dog).tempPower).toBe(0);
-    expect(t.s.players[0].light).toBe(0);
-  });
-});
-
-describe('light and victory', () => {
-  it('pays 1, 2, 3 by round to whoever has more power left, nothing on ties', () => {
-    expect([1, 3, 4, 6, 7, 10].map(lightValue)).toEqual([1, 1, 2, 2, 3, 3]);
-    const t = table({ round: 4 });
-    put(t.s, 0, 0, 'peat-ox'); put(t.s, 1, 1, 'causeway-dog');
-    put(t.s, 0, 2, 'tollgate-twins'); put(t.s, 1, 2, 'tollgate-twins');
-    t.endDay();
-    expect(t.s.players.map((p) => p.light)).toEqual([2, 2]);
-  });
-  it('ends at 15 light, plays on when level, higher light wins when both arrive', () => {
-    const near = (a: number, b: number) => {
-      const t = table({ round: 5 });
-      t.s.players[0].light = a; t.s.players[1].light = b;
-      put(t.s, 0, 0, 'peat-ox'); put(t.s, 1, 1, 'peat-ox');
-      return t.endDay().s;
-    };
-    expect(near(13, 5)).toMatchObject({ phase: 'over', winner: 0, endReason: 'light' });
-    expect(near(13, 14)).toMatchObject({ phase: 'over', winner: 1 });
-    expect(near(14, 14)).toMatchObject({ phase: 'action', winner: null });
-  });
-  it('after round 10 the higher light wins and equal light is a draw', () => {
-    const t = table({ round: 10 });
-    expect(table({ round: 10 }).endDay().s).toMatchObject({ winner: 'draw', endReason: 'rounds' });
-    t.s.players[1].light = 1;
-    expect(t.endDay().s).toMatchObject({ winner: 1, endReason: 'rounds' });
-  });
-  it('concede works out of turn and in the mulligan; forfeit by timeout too; then nothing is legal', () => {
-    const over = applyAction(newGame().state, 1, { type: 'concede' });
-    expect(over.state).toMatchObject({ phase: 'over', winner: 0, endReason: 'concede' });
-    expect(forfeit(table().s, 0, 'timeout').state).toMatchObject({ winner: 1, endReason: 'timeout' });
-    expect(() => applyAction(over.state, 0, { type: 'concede' })).toThrow(GameError);
-    expect(() => forfeit(over.state, 0, 'timeout')).toThrow(GameError);
-    expect(legalActions(viewFor(over.state, 0))).toEqual([]);
-  });
-});
-
-describe('hidden information', () => {
-  it('views and events carry no foe hand, no deck and no rng', () => {
-    const { state, events } = newGame(9, 0);
-    const v = viewFor(state, 0), text = JSON.stringify(v);
-    const secret = [...state.players[1].hand, ...state.players[1].deck, ...state.players[0].deck];
-    for (const c of secret) expect(text).not.toContain(`"uid":${c.uid},`);
-    expect(Object.keys(v)).not.toContain('rng');
-    expect(Object.keys(v)).not.toContain('nextUid');
-    expect(Object.keys(v.foe).sort()).toEqual(['deckCount', 'discard', 'embers', 'handCount', 'light', 'mulliganed', 'name', 'powerUsed', 'warden']);
-    const seen = eventsFor(events, 0).filter((e) => e.t === 'draw');
-    expect(seen.filter((e) => e.seat === 0).every((e) => e.card)).toBe(true);
-    expect(seen.filter((e) => e.seat === 1).every((e) => e.card === null)).toBe(true);
-    v.sites[0].units[0].push(null as never);
-    expect(state.sites[0].units[0]).toHaveLength(0);
-  });
-  it('a unit returning to hand is public, a card drawn by an effect is not', () => {
-    const t = table({ wardens: [TIDE, HUSH] }), dog = put(t.s, 0, 0, 'causeway-dog');
-    t.play('slip-the-mooring', { target: at(dog) });
-    const seen = eventsFor(t.events, 1);
-    expect(seen).toContainEqual({ t: 'bounce', uid: dog, def: 'causeway-dog', seat: 0 });
-    expect(seen).toContainEqual({ t: 'draw', seat: 0, card: null });
-  });
-});
-
-describe('forecast', () => {
-  it('matches what really happens at dusk', () => {
-    const t = table({ sites: ['whistling-arch', 'ash-pit', 'crooked-beacon'], wardens: [KILN, HUSH] });
-    put(t.s, 0, 0, 'slag-boar'); put(t.s, 1, 0, 'fen-bellringer'); put(t.s, 1, 0, 'tallow-moth');
-    put(t.s, 0, 1, 'crackle-hound'); put(t.s, 1, 1, 'marrow-leech');
-    const v = viewFor(t.s, 0), f = ([0, 1, 2] as const).map((i) => forecastSite(v, i));
-    t.endDay();
-    f.forEach((x, i) => {
-      expect(x.mineLeft).toEqual(t.s.sites[i].units[0].map((u) => u.uid));
-      expect(x.foeLeft).toEqual(t.s.sites[i].units[1].map((u) => u.uid));
-    });
+    t.act({ type: 'power', targets: [at(dog)] }).pass();
+    expect(t.power(dog)).toBe(3);
+    expect(() => t.act({ type: 'power', targets: [at(dog)] })).toThrow(/spent/);
   });
 });

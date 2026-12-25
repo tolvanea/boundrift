@@ -116,7 +116,7 @@ class Player extends Conn {
     });
   }
 }
-const myMove = (v: PlayerView) => (v.phase === 'mulligan' ? !v.me.mulliganed : v.phase === 'action' && v.active === v.seat);
+const myMove = (v: PlayerView) => (v.phase === 'mulligan' ? !v.me.mulliganed : v.phase === 'day' && v.active === v.seat);
 
 async function createRoom(): Promise<string> {
   const res = await fetch(`${BASE}/api/rooms`, { method: 'POST', headers: { origin: BASE } });
@@ -200,13 +200,13 @@ async function fullGame(): Promise<void> {
   b.send({ type: 'rematch' });
   await Promise.all([a, b].map((p) => p.until('new game', () => p.snap!.view.phase === 'mulligan')));
   check('rematch starts a new game with the other player first', a.snap!.view.first === 1 - starter && a.snap!.seq > ea.seq);
-  console.log(`     (${ea.seq} state changes in the game, ${ea.view.round} rounds, largest frame ${Math.max(...a.raw.map((r) => r.length))} bytes)`);
+  console.log(`     (${ea.seq} state changes in the game, ${ea.view.turn} turns, largest frame ${Math.max(...a.raw.map((r) => r.length))} bytes)`);
   a.close(); b.close();
 }
 
 async function reconnect(): Promise<void> {
   const [a, b, code] = await newGame(STARTER_DECKS[2] ?? STARTER_DECKS[0], STARTER_DECKS[3] ?? STARTER_DECKS[1]);
-  const mid = (s: Snapshot) => s.view.phase === 'action' && s.view.round >= 2;
+  const mid = (s: Snapshot) => s.view.phase === 'day' && s.view.turn >= 3;
   await Promise.all([a.autoplay(mid), b.autoplay(mid)]);
   await sleep(100);
   const before = a.snap!;
@@ -245,12 +245,12 @@ async function hostile(): Promise<void> {
   })();
   check('malformed messages are rejected', replies.every((c) => c === 'badMessage'), replies);
   a.act({ type: 'mulligan', cards: [] }); b.act({ type: 'mulligan', cards: [] }); // at once, with the same seq
-  await Promise.all([a, b].map((p) => p.until('action phase', () => p.snap!.view.phase === 'action')));
+  await Promise.all([a, b].map((p) => p.until('action phase', () => p.snap!.view.phase === 'day')));
   check('both players can mulligan at the same time', true);
   const [on, off] = myMove(a.snap!.view) ? [a, b] : [b, a];
   const seq = on.snap!.seq;
   check('acting out of turn is rejected', (await off.provoke({ type: 'action', seq, action: { type: 'pass' } })).code === 'illegal');
-  check('playing a card one does not hold is rejected', (await on.provoke({ type: 'action', seq, action: { type: 'play', card: 99999, site: 0 } })).code === 'illegal');
+  check('playing a card one does not hold is rejected', (await on.provoke({ type: 'action', seq, action: { type: 'play', card: 99999, place: 0 } })).code === 'illegal');
   check('a stale action is rejected', (await on.provoke({ type: 'action', seq: seq - 1, action: { type: 'pass' } })).code === 'stale');
   check('rematch during a game is rejected', (await on.provoke({ type: 'rematch' })).code === 'illegal');
   check('rejected messages change nothing', on.snap!.seq === seq && off.snap!.seq === seq);
@@ -300,7 +300,7 @@ async function strangers(): Promise<void> {
 
 async function clock(): Promise<void> {
   const [a, b] = await newGame();
-  await Promise.all([a, b].map((p) => p.until('auto mulligan', () => p.snap!.view.phase === 'action', 15_000)));
+  await Promise.all([a, b].map((p) => p.until('auto mulligan', () => p.snap!.view.phase === 'day', 15_000)));
   check('an expired mulligan keeps all cards', a.snap!.view.me.mulliganed && b.snap!.view.me.mulliganed);
   const end = await a.until('timeout', () => a.snap!.view.phase === 'over' && a.snap, 30_000);
   check('repeated timeouts forfeit the game', end.view.endReason === 'timeout', end.view.endReason ?? '');

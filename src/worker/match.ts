@@ -2,7 +2,7 @@ import { DurableObject } from 'cloudflare:workers';
 import type { Action, Deck, GameEvent, GameState, Seat } from '../shared/types.ts';
 import type { ServerMsg } from '../shared/protocol.ts';
 import { LIMITS, PING, PONG } from '../shared/protocol.ts';
-import { applyAction, createGame, eventsFor, forfeit, GameError, viewFor } from '../shared/engine.ts';
+import { applyAction, createGame, eventsFor, forfeit, GameError, viewFor, defaultAction } from '../shared/engine.ts';
 import { validateDeck } from '../shared/decks.ts';
 import { CLOSE, upgradeResponse } from './env.ts';
 import type { Env } from './env.ts';
@@ -294,14 +294,13 @@ export class MatchRoom extends DurableObject<Env> {
 
   private timeUp(room: Room, start: GameState): { state: GameState; events: GameEvent[] } {
     const late = start.phase === 'mulligan' ? SEATS.filter((s) => !start.players[s].mulliganed) : [start.active];
-    const action: Action = start.phase === 'mulligan' ? { type: 'mulligan', cards: [] } : { type: 'pass' };
     let state = start;
     const events: GameEvent[] = [];
     for (const seat of late) {
       room.timeouts[seat]++;
       const step = room.timeouts[seat] >= LIMITS.timeoutsToForfeit
         ? forfeit(state, seat, 'timeout')
-        : applyAction({ ...state, rng: randomU32() }, seat, action, { auto: true });
+        : applyAction({ ...state, rng: randomU32() }, seat, defaultAction(state, seat), { auto: true });
       state = step.state;
       events.push(...step.events);
       if (state.phase === 'over') break;

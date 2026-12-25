@@ -125,5 +125,5 @@ export const WARDEN_FX = record<WardenFx>({
     power: (g, c) => { if (c.unit) { g.recall([c.unit]); g.ready(c.unit); } },
     allyMove: (g, u) => { if (g.once(u.owner, 'following-wind')) g.temp(u, 1); },
   },
-  'ivo-duskwell': { power: (g, c) => g.temp(c.unit, -1), allyDeath: (g, seat) => { if (g.once(seat, 'answering-toll')) g.s.players[seat].embers++; } },
+  'ivo-duskwell': { power: (g, c) => g.temp(c.unit, -2), allyDeath: (g, seat) => { if (g.once(seat, 'answering-toll')) g.s.players[seat].embers++; } },
 });

@@ -1,69 +1,87 @@
 /** Computer opponent. Plays only from its PlayerView, trying each action through the real rules. */
 import { CARD } from './cards.ts';
-import { effectivePower, imagine, imagineDusk, legalActions, lightValue, stateFromView } from './engine.ts';
+import { other, PLACES } from './core.ts';
+import { imagine, legalActions, powerOf, stateFromView, strikeTotal, unitsAt } from './engine.ts';
 import { RULES } from './rules.ts';
 import type { Action, GameState, PlayerView, Seat } from './types.ts';
 
-const SITES3 = [0, 1, 2] as const;
-const KEYWORD_VALUE = { guard: 0.4, swift: 0.6, ward: 1.2, pierce: 0.4, regrow: 0.8 } as const;
-
-/** Worth of a seat's position once dusk has been played out in `after`. */
-function side(after: GameState, seat: Seat): number {
-  const p = after.players[seat], roundsLeft = RULES.lastRound - after.round;
-  const future = Math.min(1, roundsLeft / 4);
-  let v = 0;
-  for (const site of SITES3) for (const u of after.sites[site].units[seat]) {
-    v += future * (0.55 * Math.max(0, u.power) + 0.4 * u.health + 0.05 * u.maxHealth);
-    for (const k of u.keywords) v += future * KEYWORD_VALUE[k];
+/** Lets everything that is waiting happen, with nobody answering, so an action is judged by its result. */
+function settle(s: GameState): GameState {
+  for (let i = 0; i < 60 && s.phase === 'day' && (s.stack.length || s.standoff || s.pending); i++) {
+    const own = s.pending ? pickPending(s) : ({ type: 'pass' } as Action);
+    s = imagine(s, s.active, own);
   }
-  v += Math.min(1, roundsLeft / 2) * (1.5 * Math.min(p.hand.length, 7) + 0.7 * Math.min(p.embers, RULES.emberCarry));
-  return v;
+  return s;
+}
+/** Quick answer to a pending choice inside a forecast: hit the strongest enemy, help the strongest ally. */
+function pickPending(s: GameState): Action {
+  const seat = s.active, l = legalActions({ ...viewOf(s, seat) });
+  if (l.length < 2 || l[0].type !== 'choose') return l[0];
+  const worth = (a: Action): number => {
+    if (a.type !== 'choose' || a.target?.kind !== 'unit') return 0;
+    const uid = a.target.uid;
+    for (const p of PLACES) for (const x of [0, 1] as const) for (const u of unitsAt(s, x, p)) if (u.uid === uid) return powerOf(s, u, p) + (p === 'camp' ? 0 : 2);
+    return 0;
+  };
+  return l.reduce((a, b) => (worth(b) > worth(a) ? b : a));
+}
+/** The forecast already holds only known facts, so its own seats can be read directly. */
+function viewOf(s: GameState, seat: Seat): PlayerView {
+  const { players, sites, rng: _r, nextUid: _n, ...rest } = s, m = players[seat], f = players[other(seat)];
+  return { ...rest, seat, sites, me: { ...m, deckCount: m.deck.length, wickDeckCount: m.wickDeck.length }, foe: { ...f, handCount: f.hand.length, deckCount: f.deck.length, wickDeckCount: f.wickDeck.length } };
 }
 
-function score(s: GameState, seat: Seat): number {
-  const foe: Seat = seat === 0 ? 1 : 0;
-  const after = imagineDusk(s);
-  const mine = after.players[seat].light, theirs = after.players[foe].light;
-  let v = side(after, seat) - side(after, foe);
-  // light is worth more late: fewer rounds remain to win it back
-  v += (mine - theirs) * (1.8 + 0.25 * s.round);
-  for (const site of SITES3) {
-    // a narrow lead is easily undone by the next enemy action
-    const sum = (x: Seat): number => after.sites[site].units[x].reduce((n, u) => n + effectivePower(u), 0);
-    v += lightValue(s.round) * 1.2 * Math.tanh((sum(seat) - sum(foe)) / 4);
+function side(s: GameState, seat: Seat): number {
+  const p = s.players[seat], foe = other(seat);
+  let v = 1.6 * Math.min(p.hand.length, 8) + 0.9 * p.wicks.length + 0.25 * p.wicks.filter((w) => !w.spent).length;
+  for (const place of PLACES) for (const u of unitsAt(s, seat, place)) {
+    v += 1.1 + powerOf(s, u, place) - 0.6 * u.tempPower - (u.dazed ? 0.3 : 0) + (u.spent ? 0 : 0.35) + 0.9 * u.tools.length;
+    for (const k of Object.keys(u.keywords)) v += k === 'bury' || k === 'eager' ? 0 : 0.3;
   }
-  if (after.round >= RULES.lastRound || Math.max(mine, theirs) >= RULES.lightToWin) v += mine > theirs ? 1000 : mine < theirs ? -1000 : 0;
-  else v += 6 * (Math.max(0, mine - 11) - Math.max(0, theirs - 11)) / 4;
+  v += 1.2 * p.tools.length;
+  for (const i of [0, 1] as const) {
+    const x = s.sites[i];
+    if (x.buried?.seat === seat) v += 1.5;
+    if (x.holder !== seat) continue;
+    // a held cairn pays at the next dawn if it survives what the other side can send
+    const guard = strikeTotal(s, seat, i);
+    let threat = 0;
+    for (const place of PLACES) if (place !== i) for (const u of unitsAt(s, foe, place)) if (place === 'camp' || u.keywords.roam) threat += powerOf(s, u, place);
+    v += 3 + 3 * Math.tanh((guard - threat) / 4);
+  }
   return v;
+}
+function score(s: GameState, seat: Seat): number {
+  if (s.phase === 'over') return s.winner === seat ? 10_000 : -10_000;
+  const mine = s.players[seat].light, theirs = s.players[other(seat)].light;
+  const weight = (n: number): number => 5 * n + (n >= RULES.lightToWin - 2 ? 4 * (n - RULES.lightToWin + 3) : 0);
+  return side(s, seat) - side(s, other(seat)) + weight(mine) - weight(theirs);
 }
 
 function mulligan(view: PlayerView): Action {
-  const seen = new Set<string>();
-  const cards = view.me.hand.filter((c) => {
-    const d = CARD[c.def], again = seen.has(c.def);
-    seen.add(c.def);
-    return d.cost >= 5 || (again && d.cost >= 4) || (d.type === 'rite' && d.cost >= 4);
-  });
+  const cards = view.me.hand.filter((c) => CARD[c.def].cost >= 5).sort((a, b) => CARD[b.def].cost - CARD[a.def].cost).slice(0, RULES.mulliganMax);
   return { type: 'mulligan', cards: cards.map((c) => c.uid) };
 }
+const keyOf = (view: PlayerView, a: Action): string => {
+  const def = 'card' in a ? view.me.hand.find((c) => c.uid === a.card)?.def : undefined; // copies of a card need judging once
+  return JSON.stringify(def ? { ...a, card: def } : a);
+};
 
 export function chooseBotAction(view: PlayerView, rand: () => number, level: 'easy' | 'normal'): Action {
   if (view.phase === 'mulligan') return level === 'easy' ? { type: 'mulligan', cards: [] } : mulligan(view);
-  const actions = legalActions(view);
-  if (actions.length < 2) return { type: 'pass' };
-  if (level === 'easy' && rand() < 0.2) return actions[Math.floor(rand() * actions.length)];
-  const s = stateFromView(view), noise = level === 'easy' ? 10 : 0.05;
-  const seen = new Set<string>(); // two copies of a card need judging once
-  let best: Action = { type: 'pass' }, top = -Infinity;
+  const actions = legalActions(view), seat = view.seat;
+  if (actions.length < 2) return actions[0] ?? { type: 'pass' };
+  if (level === 'easy' && rand() < 0.25) return actions[Math.floor(rand() * actions.length)];
+  const s = stateFromView(view), noise = level === 'easy' ? 6 : 0.05, seen = new Set<string>();
+  // waiting is judged by what happens if nobody adds anything
+  const rest = score(view.stack.length || view.standoff ? settle(s) : s, seat);
+  let best = actions[actions.length - 1], top = -Infinity;
   for (const a of actions) {
-    if (a.type === 'play') {
-      const def = view.me.hand.find((c) => c.uid === a.card)!.def;
-      const key = `${def}|${a.site}|${a.target ? (a.target.kind === 'unit' ? a.target.uid : `s${a.target.site}`) : ''}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
-    }
-    // passing keeps the option to answer, but only while the foe has not passed too
-    const v = score(imagine(s, view.seat, a), view.seat) + (rand() - 0.5) * noise + (a.type === 'pass' && view.passes === 0 ? 0.3 : 0);
+    const key = keyOf(view, a);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const idle = a.type === 'endTurn' || a.type === 'pass';
+    const v = (idle ? rest + 0.4 : score(settle(imagine(s, seat, a)), seat)) + (rand() - 0.5) * noise;
     if (v > top) { top = v; best = a; }
   }
   return best;
