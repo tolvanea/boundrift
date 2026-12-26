@@ -68,7 +68,7 @@ function Table({ code, onRefused }: { code: string; onRefused: (why: string, mes
           : stranger ? <><h2>Opponent found</h2><p>Waiting for them to sit down…</p><button class="btn" onClick={exit}>Leave</button></>
           : <><h2>Send this link to your friend</h2><p>The game starts when they join. Keep this page open.</p>
             <input class="link" readOnly value={link} aria-label="Link to this room" onFocus={e => e.currentTarget.select()} />
-            <div class="row"><CopyButton text={link} label="Copy link" />{'share' in navigator && <button class="btn" onClick={() => { navigator.share({ title: 'Riftbound', text: 'Play a game of Riftbound with me.', url: link }).catch(() => {}); }}><Icon name="share" />Share</button>}
+            <div class="row"><CopyButton text={link} label="Copy link" />{'share' in navigator && <button class="btn" onClick={() => { navigator.share({ title: 'Riftcap', text: 'Play Riftcap, a browser clone of Riftbound, with me.', url: link }).catch(() => {}); }}><Icon name="share" />Share</button>}
               <button class="btn" onClick={exit}>Cancel</button></div>
             <p class="waiting">Waiting for your friend</p></>}
       </section></div>

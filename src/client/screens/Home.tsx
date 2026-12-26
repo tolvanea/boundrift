@@ -23,7 +23,7 @@ export function Home() {
   return (
     <div class="page home"><Fountain />
       <div class="home-grid">
-        <header class="title"><h1>Riftbound</h1><p>A browser clone of Riftbound, the League of Legends trading card game.</p><p class="soft"><small>Riftbound and League of Legends are trademarks of Riot Games. This unofficial fan project is not endorsed by Riot Games.</small></p></header>
+        <header class="title"><h1>Riftcap</h1><p>A browser clone of Riftbound, the League of Legends trading card game.</p><p class="soft"><small>Riftbound and League of Legends are trademarks of Riot Games. This unofficial fan project is not endorsed by Riot Games.</small></p></header>
         {queue ? <Queue onStop={() => setQueue(false)} /> : <>
           <section class="panel play"><h2>Play</h2>
             <button class="choice main" disabled={busy} onClick={friend}><Icon name="share" /><span><b>{busy ? 'Making a room…' : 'Play a friend'}</b><small>Get a link to send them</small></span></button>
@@ -36,7 +36,7 @@ export function Home() {
           <section class="panel you"><NameField /><DeckPicker />
             <div class="row"><button class="btn" onClick={() => go('/decks')}><Icon name="deck" />Build decks</button><button class="btn" onClick={() => go('/rules')}><Icon name="book" />How to play</button><button class="btn" onClick={() => setSettings(true)}><Icon name="settings" />Settings</button><MuteButton /></div></section>
         </>}
-        <footer class="home-foot"><a href="https://github.com/tolvanea/boundrift" target="_blank" rel="noopener noreferrer"><Icon name="fork" />Fork me on GitHub</a></footer>
+        <footer class="home-foot"><a href="https://github.com/tolvanea/riftcap" target="_blank" rel="noopener noreferrer"><Icon name="fork" />Fork me on GitHub</a></footer>
       </div>
       {settings && <Settings onClose={() => setSettings(false)} />}
     </div>

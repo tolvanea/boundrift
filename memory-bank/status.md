@@ -1,7 +1,8 @@
-# Status (2026-12-25)
-The exact Riftbound conversion is playable locally and committed on `main`. The public repo is github.com/tolvanea/boundrift. The conversion has not been pushed or deployed.
+# Status (2026-12-26)
+Riftcap, the exact Riftbound conversion, is playable locally and committed on `main`. The public repo is github.com/tolvanea/riftcap. The conversion has not been pushed or deployed.
 
 Done
+- Project, menus, package, repository link and Cloudflare Worker renamed Riftcap; `origin` now targets `tolvanea/riftcap`. Official Riftbound references and the browser-clone description remain.
 - Official branding and terminology throughout. The old original-only instruction is reversed in `AGENTS.md` and `decisions.md`; the rules source of truth is the current official Core Rules and gallery.
 - 93 collectible cards, 2 tokens, 5 Champion Legends, 10 Battlefields, 5 starters. All six domains, multi-domain cards, Chosen Champions, and Signature cards.
 - Exact implemented keywords and special behavior: multi-buff Lee Sin, Might floors, spell-only Power, repeated targets, variable groups, effect-driven movement, Trash recursion, Recruit creation, and battlefield auras/triggers.

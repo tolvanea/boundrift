@@ -1,4 +1,4 @@
-# Riftbound — instructions for coding agents
+# Riftcap — instructions for coding agents
 Browser card game: Preact client, Cloudflare Worker + Durable Objects server, shared pure TypeScript engine.
 
 ## Start of every session
@@ -36,4 +36,5 @@ Append one entry per task: `## HH:MM role — title`, then what changed, how it 
 - The user explicitly requested an exact Riftbound clone on 2026-12-25. Use official Riftbound names, terminology, rules, and card behavior. Riot-owned card images are downloaded locally by `npm run cards` and must never be committed; see `CARD_ASSETS.md`.
 - Stay in the Cloudflare free tier: SQLite Durable Objects, WebSocket Hibernation, no timers that keep an object awake, few row writes.
 - Keep commands under a minute: run independent checks in parallel, never skip them.
-- Do not deploy, push or commit unless the user asked.
+- Commit all completed work before finishing every task; do not wait for a separate commit request or leave changes uncommitted.
+- Do not deploy or push unless the user asked.

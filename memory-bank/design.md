@@ -1,4 +1,4 @@
-# Riftbound — game design (source of truth for rules)
+# Riftcap — game design (source of truth for rules)
 Unofficial two-player browser implementation of Riftbound. The current official Core Rules (2026-10-09) and official card-gallery text are the sources of truth. Riftbound and League of Legends are trademarks of Riot Games; this project is not endorsed by Riot Games.
 
 ## Supported scope

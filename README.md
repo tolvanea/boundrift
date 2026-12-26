@@ -1,5 +1,5 @@
-# Riftbound
-An unofficial browser clone of Riftbound, the League of Legends trading card game. Play a friend through a link, a stranger through the queue, or a bot.
+# Riftcap
+Riftcap is an unofficial browser clone of Riftbound, the League of Legends trading card game. Play a friend through a link, a stranger through the queue, or a bot.
 
 This fan project uses official Riftbound card names and card images. Riftbound and League of Legends are trademarks of Riot Games. This unofficial project is not endorsed by Riot Games.
 
@@ -38,7 +38,7 @@ npm exec -- wrangler login
 ```bash
 npm run deploy
 ```
-The first deploy may ask you to pick a `workers.dev` subdomain. The game is then at `https://riftbound.<your-subdomain>.workers.dev`.
+The first deploy may ask you to pick a `workers.dev` subdomain. The game is then at `https://riftcap.<your-subdomain>.workers.dev`.
 
 - Undo a bad release: `npm exec -- wrangler rollback`
 - Live server log: `npm exec -- wrangler tail`
